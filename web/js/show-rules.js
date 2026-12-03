@@ -12,7 +12,9 @@ export const FAN = { step: 37, dx: 17, max: 5 };          // 펼칠 때 한 장�
 export const GRID = { gapX: 86, pitchY: 344, zoneH: 92, top: -60, tagH: 0 };   // 이름표는 시편 위쪽(뒤)에 꽂혀 있어 아래 자리를 차지하지 않는다
 /** 원근 — CSS 의 perspective · translateZ · rotateX 와 같은 값이어야 계산이 화면과 맞는다 */
 export const VIEW3D = { persp: 2300, back: 430, tilt: 21, pivot: 248 };
-export const SIZES = { s: 0.82, m: 1, l: 1.2 };
+/** 묶음 크기 배율의 범위 — 사람이 고른 열 수에 맞춰 이 안에서 정한다 */
+export const KLIM = { min: 0.5, max: 3.2 };
+export const COLS = { min: 1, max: 10, def: 3 };   // 처음엔 한 줄 3개(예전 「보통」보다 크게)
 
 /**
  * 묶음에 보일 컬러 순서 — 검색에 걸린 컬러만, '맨 위에 보일 컬러'가 첫 장.
@@ -93,6 +95,24 @@ export function columnsFor(freeW, sceneH, k = 1) {
   const nearScale = scaleAt(depthAtScreen(Math.max(0, sceneH - VIEW3D.pivot)));
   const usable = Math.max(0, freeW - 56) / nearScale + GRID.gapX * k - FAN.dx * (FAN.max - 1) * k;
   return Math.max(1, Math.min(8, Math.floor(usable / pitch)));
+}
+
+/**
+ * 한 줄에 want 개를 놓고 싶을 때 크기 배율 k — columnsFor 의 역산(빈 폭에 딱 맞게).
+ * 화면이 좁아 가장 작게(KLIM.min) 해도 못 넣으면 열 수를 줄인다. 반응형: 창 크기가 바뀌면 다시 부른다.
+ * @returns {{cols, k, want}}  cols: 실제로 놓는 열 수(≤ want)
+ */
+export function fitColumns(want, freeW, sceneH) {
+  const nearScale = scaleAt(depthAtScreen(Math.max(0, sceneH - VIEW3D.pivot)));
+  const room = Math.max(0, freeW - 56) / nearScale;
+  // k 배일 때 c 열이 차지하는 평면 폭 = k × per(c) (펼쳤을 때 옆으로 밀리는 폭까지)
+  const per = (c) => c * (CHIP.w + GRID.gapX) - GRID.gapX + FAN.dx * (FAN.max - 1);
+  const n = Math.round(Number(want));
+  const w = Number.isFinite(n) ? Math.max(COLS.min, Math.min(COLS.max, n)) : COLS.def;
+  let cols = w;
+  while (cols > 1 && room / per(cols) < KLIM.min) cols--;
+  const k = Math.max(KLIM.min, Math.min(KLIM.max, room / per(cols)));
+  return { cols, k, want: w };
 }
 
 /**
