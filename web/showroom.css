@@ -241,3 +241,14 @@ body.show-mode .fp-top{padding:8px 10px 8px 16px;gap:8px}
 /* 시편 상세의 큰 사진도 같은 둥글기 */
 .gallery .main{border-radius:var(--sample-r)}
 .pk-pat .pk-k{flex:1 1 100%;margin-bottom:2px}
+
+/* 한 줄 묶음 수 — 숫자 입력 + −/+ */
+.sh-cols{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;color:var(--ink-2);white-space:nowrap}
+.sh-cols span{margin:0 2px}
+.sh-cols input{width:46px;height:var(--ctl-h-sm,32px);border:1px solid var(--line-2);border-radius:var(--r-md,8px);background:var(--surface);text-align:center;font:inherit;font-size:14px;font-weight:700;color:var(--ink);-moz-appearance:textfield}
+.sh-cols input::-webkit-outer-spin-button,.sh-cols input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.sh-cols input:focus{outline:none;border-color:var(--accent-ring,#c2620f);box-shadow:var(--ring,0 0 0 3px rgba(194,98,15,.25))}
+.sh-cols button{width:28px;height:var(--ctl-h-sm,32px);border:1px solid var(--line-2);border-radius:var(--r-md,8px);background:var(--surface);font:inherit;font-size:16px;line-height:1;color:var(--ink-2);cursor:pointer}
+.sh-cols button:hover{border-color:var(--ink);color:var(--ink)}
+.sh-cols small{color:#a5352c;font-size:11.5px;margin-left:4px}
+.sh-cols small[hidden]{display:none}

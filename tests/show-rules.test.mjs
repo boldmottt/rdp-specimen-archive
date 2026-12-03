@@ -114,3 +114,27 @@ test("loupeZoom — 원본 화소가 받쳐 주는 만큼만(최대 2배), 모�
   assert.equal(loupeZoom(0, 700), 0);
   assert.equal(loupeZoom(1700, 0), 0);
 });
+
+test("fitColumns — 고른 열 수가 빈 폭에 딱 맞는 크기 · 좁으면 열을 줄인다 · 반응형", async () => {
+  const { fitColumns, KLIM, COLS } = await import("../web/js/show-rules.js");
+  // 넓은 화면: 원하는 대로 놓고, 열이 적을수록 크게
+  const f3 = fitColumns(3, 1280, 840), f5 = fitColumns(5, 1280, 840);
+  assert.equal(f3.cols, 3); assert.equal(f5.cols, 5);
+  assert.ok(f3.k > f5.k, `${f3.k} > ${f5.k}`);
+  // 그 크기로 columnsFor 를 다시 재면 같은 열 수가 들어간다(역산이 맞다)
+  assert.ok(columnsFor(1280, 840, f3.k * 0.999) >= 3);
+  assert.ok(columnsFor(1280, 840, f5.k * 0.999) >= 5);
+  // 반응형: 같은 열 수라도 창이 넓어지면 묶음이 커진다
+  assert.ok(fitColumns(3, 1600, 840).k > fitColumns(3, 1000, 840).k);
+  // 좁은 화면(폰)에 6개를 원하면 가장 작게 해도 안 들어가니 열을 줄인다
+  const phone = fitColumns(6, 354, 780);
+  assert.ok(phone.cols < 6 && phone.cols >= 1);
+  assert.equal(phone.want, 6);
+  assert.ok(phone.k >= KLIM.min);
+  // 범위 밖 · 이상한 입력은 범위 안으로
+  assert.equal(fitColumns(99, 5000, 840).want, COLS.max);
+  assert.equal(fitColumns(0, 1280, 840).want, COLS.min);
+  assert.equal(fitColumns("abc", 1280, 840).want, COLS.def);
+  // 1개만 원해도 너무 커지지는 않는다
+  assert.ok(fitColumns(1, 5000, 840).k <= KLIM.max);
+});

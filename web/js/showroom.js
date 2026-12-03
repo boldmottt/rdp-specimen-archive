@@ -17,11 +17,11 @@ import { rateHTML, bindRate } from "./rating.js";
 import { workOf } from "./work.js";
 import { FIELD_LABEL, vehicleInfo } from "./report-rules.js";
 import {
-  CHIP, FAN, GRID, VIEW3D, SIZES, orderVars, fanSlots, restLayout, fanLayout, columnsFor, layoutGroups, maxScroll, rowVisible, flowSlots, loupeZoom,
+  CHIP, FAN, GRID, VIEW3D, COLS, fitColumns, orderVars, fanSlots, restLayout, fanLayout, layoutGroups, maxScroll, rowVisible, flowSlots, loupeZoom,
 } from "./show-rules.js";
 
 const CLOSE_DELAY = 2000;   // 펼친 묶음에서 마우스가 벗어난 뒤 접히기까지(ms)
-const LS = { on: "rdp.show", tone: "rdp.showTone", size: "rdp.showSize", group: "rdp.showGroup" };
+const LS = { on: "rdp.show", tone: "rdp.showTone", cols: "rdp.showCols", group: "rdp.showGroup" };
 const load = (k, d) => { try { const x = JSON.parse(localStorage.getItem(k)); return x == null ? d : x; } catch (e) { return d; } };
 const keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const TONES = [["light", "밝게", "#cbc8c2"], ["mid", "회색", "#808080"], ["dark", "어둡게", "#2a2a2b"]];
@@ -29,7 +29,7 @@ const TONES = [["light", "밝게", "#cbc8c2"], ["mid", "회색", "#808080"], ["d
 export const SHOW = {
   on: !!load(LS.on, false),
   tone: load(LS.tone, "light"),               // 테이블 색 — 색은 주변 밝기에 따라 달라 보여서 바꿔 볼 수 있게
-  size: load(LS.size, "m"),                   // "s" | "m" | "l"
+  cols: Math.max(COLS.min, Math.min(COLS.max, Number(load(LS.cols, COLS.def)) || COLS.def)),   // 한 줄 묶음 수 — 크기는 화면 폭에서 정한다
   group: load(LS.group, ""),                  // 묶기(구역) — table-rules.js GROUPS 의 key
 };
 export function setShow(on) { SHOW.on = !!on; keep(LS.on, SHOW.on); }
@@ -50,8 +50,9 @@ export function showToolsHTML() {
       `<option value="${g.key}"${SHOW.group === g.key ? " selected" : ""}>${esc(g.label)}</option>`).join("")}</select></label>
     <div class="sh-tone" role="radiogroup" aria-label="테이블 색"><span>테이블</span>${TONES.map(([k, l, c]) =>
       `<button type="button" role="radio" aria-checked="${SHOW.tone === k}" class="${SHOW.tone === k ? "on" : ""}" data-tone="${k}" title="테이블 ${l} — 색은 주변 밝기에 따라 달라 보여요" aria-label="테이블 ${l}" style="background:${c}"></button>`).join("")}</div>
-    <div class="seg sh-size" role="radiogroup" aria-label="묶음 크기">${[["s", "작게"], ["m", "보통"], ["l", "크게"]].map(([k, l]) =>
-      `<label class="segbtn${SHOW.size === k ? " on" : ""}"><input type="radio" name="shsize" value="${k}"${SHOW.size === k ? " checked" : ""}>${l}</label>`).join("")}</div>`;
+    <div class="sh-cols" title="한 줄에 놓을 시편 묶음 수 — 크기는 지금 화면 폭에 맞춰 정해져요(창 크기를 바꾸면 따라 바뀜)">
+      <span>한 줄</span><button type="button" data-cols="-1" aria-label="한 줄에 하나 덜">−</button><input id="sh-cols" type="number" min="${COLS.min}" max="${COLS.max}" step="1" inputmode="numeric" value="${SHOW.cols}" aria-label="한 줄에 놓을 묶음 수"><button type="button" data-cols="1" aria-label="한 줄에 하나 더">+</button><span>개</span>
+      <small id="sh-cols-note" hidden></small></div>`;
 }
 
 /** 목차 본문 자리에 들어갈 뼈대 — 묶음은 화면 폭을 재야 놓을 수 있어서 bindShow 가 채운다 */
@@ -61,10 +62,10 @@ export function showHTML() {
 
 /* ---------------- 묶음 ---------------- */
 const stripCode = (v) => (v.colorName && v.colorCode ? v.colorCode : "");
-function chipHTML(p, v, k) {
+function chipHTML(p, v, k, tw) {
   const img = v.images && v.images[0];
   const media = img
-    ? `<img loading="lazy" draggable="false" src="${esc(thumbUrl(p.id, img, 480))}" data-full="${esc(imgUrl(p.id, img))}" onerror="this.onerror=null;this.src=this.dataset.full" alt="">`
+    ? `<img loading="lazy" draggable="false" src="${esc(thumbUrl(p.id, img, tw || 480))}" data-full="${esc(imgUrl(p.id, img))}" onerror="this.onerror=null;this.src=this.dataset.full" alt="">`
     : `<span class="sh-none">사진 없음</span>`;
   const inn = inCart(p.id, v.id);
   return `<div class="sh-chip${inn ? " in" : ""}" role="button" tabindex="${k ? -1 : 0}" data-k="${k}" data-vid="${esc(v.id)}" style="z-index:${40 - k};--k:${k}"
@@ -88,9 +89,9 @@ function tagHTML(p, vars, total) {
       <div class="mk">${mk}</div></div>`;
 }
 
-function stackHTML(p, vars, total, cell, k, flip) {
+function stackHTML(p, vars, total, cell, k, flip, tw) {
   const { shown, more } = fanSlots(vars.length);
-  const chips = vars.slice(0, shown).map((v, i) => chipHTML(p, v, i)).join("")
+  const chips = vars.slice(0, shown).map((v, i) => chipHTML(p, v, i, tw)).join("")
     + (more ? `<div class="sh-chip sh-more" role="button" tabindex="-1" data-k="${shown}" data-more="${shown}" style="z-index:${40 - shown};--k:${shown}" aria-label="나머지 ${more}색 보기"><span class="sh-moretxt"><b>+${more}색 더</b>눌러서 모두 넘겨 보기</span></div>` : "");
   const rot = ((cell.i * 37) % 7 - 3) * 0.55;       // 묶음마다 조금씩 삐뚤게(늘 같은 값 — 다시 그려도 흔들리지 않게)
   return `<div class="sh-stack" data-pid="${esc(p.id)}" data-flip="${flip ? 1 : 0}" style="left:${cell.x}px;--r:${rot.toFixed(2)}deg;--u:${k}">
@@ -122,7 +123,7 @@ export function bindShow(root, ctx) {
   const scene = $("#sh-scene", root), plane = $("#sh-plane", root), spacer = $("#sh-spacer", root);
   if (!scene || !plane) return;
   const head = document.querySelector(".topbar");
-  const k = SIZES[SHOW.size] || 1;
+  let k = 1;                   // 묶음 크기 배율 — build() 가 한 줄 묶음 수와 화면 폭으로 정한다
   const VARS = new Map();     // pid → 묶음에 보이는 컬러(순서대로)
   let rowsMeta = [], maxSy = 0, sceneH = 0, open = null, openT = 0, closeT = 0, touch = false;
 
@@ -135,7 +136,12 @@ export function bindShow(root, ctx) {
     const sr = side && getComputedStyle(side).position === "fixed" && getComputedStyle(side).display !== "none" && W > 1080 ? side.getBoundingClientRect() : null;
     const freeL = sr ? sr.right + 24 : 12, freeW = Math.max(240, W - freeL - 24);
     scene.style.setProperty("--cx", (freeL + freeW / 2) + "px");
-    const cols = columnsFor(freeW, sceneH, k);
+    const fit = fitColumns(SHOW.cols, freeW, sceneH);
+    k = fit.k;
+    const cols = fit.cols;
+    plane.style.setProperty("--u", k);           // 구역 이름표도 같은 배율로
+    const note = $("#sh-cols-note");
+    if (note) { note.hidden = cols >= fit.want; note.textContent = `화면이 좁아 ${cols}개씩`; }
     const rows = ctx.list.map((p) => {
       const hits = ctx.hitsOf(p.id);
       const vars = orderVars(p.variations || [], hits, ctx.topOf(p.id));
@@ -147,9 +153,11 @@ export function bindShow(root, ctx) {
       : [{ label: "", items: rows.map((r) => r.p) }];
     const lay = layoutGroups(groups, cols, k);
     rowsMeta = lay.rows.map((r) => r.y);
+    // 크게 볼 때는 더 큰 축소본(흐려 보이지 않게) — 화면에 보이는 폭 × 화면 배율
+    const tw = CHIP.w * k * (window.devicePixelRatio || 1) > 480 ? 960 : 480;
     plane.innerHTML = lay.rows.map((r, ri) => `<div class="sh-row" data-row="${ri}" style="top:${r.y}px">${
       r.zone ? `<div class="sh-zone" style="left:${r.cells[0].x - 4}px;top:${-GRID.zoneH * k - 6}px">${esc(r.zone)}</div>` : ""}${
-      r.cells.map((c) => stackHTML(c.item, VARS.get(c.item.id), (c.item.variations || []).length, c, k, c.i % 2)).join("")}</div>`).join("");
+      r.cells.map((c) => stackHTML(c.item, VARS.get(c.item.id), (c.item.variations || []).length, c, k, c.i % 2, tw)).join("")}</div>`).join("");
     $$(".sh-stack", plane).forEach(rest);
     maxSy = maxScroll(lay.height + GRID.tagH * k, sceneH);
     spacer.style.height = (sceneH + maxSy) + "px";
@@ -311,7 +319,31 @@ export function bindShow(root, ctx) {
     document.body.dataset.shTone = SHOW.tone;
     $$("[data-tone]").forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-checked", String(on)); });
   }));
-  $$('input[name="shsize"]').forEach((r) => (r.onchange = () => { SHOW.size = r.value; keep(LS.size, SHOW.size); ctx.rerender(); }));
+  // 한 줄 묶음 수 — 숫자를 치거나 −/+ 로. 목차 전체를 다시 그리지 않고 테이블만 다시 놓는다(입력칸 초점 유지)
+  const colsIn = $("#sh-cols");
+  let colsT = 0;
+  const setCols = (n, now) => {
+    const raw = Math.round(Number(n));
+    const v = String(n).trim() === "" || !Number.isFinite(raw) ? SHOW.cols : Math.max(COLS.min, Math.min(COLS.max, raw));
+    clearTimeout(colsT);
+    const apply = () => {
+      if (colsIn && document.activeElement !== colsIn) colsIn.value = v;
+      if (v === SHOW.cols) return;
+      SHOW.cols = v; keep(LS.cols, v);
+      closeFan(); build();
+    };
+    if (now) apply(); else colsT = setTimeout(apply, 260);   // 두 자리 숫자를 치는 중에 한 번씩 다시 놓지 않게
+  };
+  if (colsIn) {
+    colsIn.oninput = () => { if (colsIn.value !== "") setCols(colsIn.value, false); };
+    colsIn.onchange = () => { setCols(colsIn.value, true); colsIn.value = SHOW.cols; };
+    colsIn.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); setCols(colsIn.value, true); colsIn.value = SHOW.cols; colsIn.select(); } };
+  }
+  $$("[data-cols]").forEach((b) => (b.onclick = () => {
+    const v = Math.max(COLS.min, Math.min(COLS.max, SHOW.cols + Number(b.dataset.cols)));
+    if (colsIn) colsIn.value = v;
+    setCols(v, true);
+  }));
   document.body.dataset.shTone = SHOW.tone;
 
   build();
