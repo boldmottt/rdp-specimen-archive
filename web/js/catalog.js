@@ -388,6 +388,16 @@ export function renderCatalog() {
   ].join("");
   const crumb = App.project === "all" ? "전체" : esc(App.project || "미지정");
 
+  // 왼쪽 거르기 패널은 다시 그리면 새로 만들어져 패널 안 스크롤이 맨 위로 튀었다(태그를 누를 때마다).
+  //   그리기 전에 스크롤 자리와 초점이 있던 버튼을 기억해 두었다가 그린 뒤 되돌린다.
+  const keep = (() => {
+    const fb = $("#filterbar");
+    if (!fb) return null;
+    const ae = document.activeElement;
+    const key = ae && fb.contains(ae) ? ["data-tag", "data-auto", "data-proj", "data-tagmode", "data-sf", "data-rmtok"].find((a) => ae.hasAttribute(a)) : "";
+    return { top: fb.scrollTop, focus: key ? [key, ae.getAttribute(key)] : null };
+  })();
+
   $("#view").innerHTML = `<section class="pagehead"><div class="ph-in">
       <nav class="crumbs" aria-label="경로"><a href="#" id="ph-home">시편 아카이브</a><span aria-hidden="true">/</span><span aria-current="page">${crumb}</span></nav>
       <div class="ph-title">
@@ -471,6 +481,15 @@ export function renderCatalog() {
           </span>
         </span></div>
     </div>`;
+
+  if (keep) {
+    const fb = $("#filterbar");
+    if (fb) fb.scrollTop = keep.top;
+    if (keep.focus) {
+      const el = fb && fb.querySelector(`[${keep.focus[0]}="${CSS.escape(keep.focus[1])}"]`);
+      if (el) el.focus({ preventScroll: true });   // 키보드로 고를 때도 같은 버튼에 머문다
+    }
+  }
 
   const of = $("#openfolder");
   if (of) of.onclick = (e) => { e.preventDefault(); apiPost("/api/open-folder").then(() => toast("데이터 폴더를 열었습니다")).catch((err) => toast(err.message)); };
