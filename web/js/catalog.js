@@ -6,7 +6,7 @@ import { parseQuery, matchVars, tokenize, tagToken, withoutToken, tagCounts, fie
 // 선택·일괄 편집·CSV (규칙은 bulk-rules.js, 화면은 bulk.js). 서로 import 하지 않고 데이터를 넘긴다.
 import { bindPicks, selectionBarHTML, openBulkDialog, downloadCsv } from "./bulk.js";
 // 색 정렬에서 "가장 가까운 컬러"를 고르는 규칙 — 정렬 키와 카드 표시가 같은 함수를 쓴다
-import { bestVar, deLabel, baseVid, hitFirst, badgeFor } from "./color-rules.js";
+import { bestVar, baseVid, hitFirst, badgeFor } from "./color-rules.js";
 import { autoFacets } from "./facets.js";
 import { compareFromSelection } from "./compare-page.js";
 import { openWorklogPicker } from "./from-worklog.js";

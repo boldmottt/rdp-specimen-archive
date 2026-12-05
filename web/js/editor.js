@@ -129,7 +129,7 @@ function issueText(iss) {
   const n = (k) => (iss || []).filter((x) => x.includes(k)).length;
   const skip = [n("plate") ? `동판 없는 줄 ${n("plate")}` : "", n("batch") ? `배치 이름 없는 줄 ${n("batch")}` : ""].filter(Boolean);
   return [
-    skip.length ? `⚠ ${skip.join(" · ")} — DB로 보낼 때 건너뜁니다.${n("plate") ? " 동판은 위 「도수별 동판」에 적어 주세요" : " 노란 칸을 채워 주세요"}` : "",
+    skip.length ? `⚠ ${skip.join(" · ")} — DB로 보낼 때 건너뜁니다. ${[n("plate") ? "동판은 위 「도수별 동판」에" : "", n("batch") ? "배치 이름은 노란 칸에" : ""].filter(Boolean).join(", ")} 적어 주세요` : "",
     n("dup") ? `⚠ 도수·배치·동판이 겹치는 줄 ${n("dup")} — DB에는 그중 한 줄만 들어갑니다. 노란 칸의 배치 이름을 다르게 해 주세요` : "",
     n("case") ? `⚠ 대소문자만 다른 배치 이름 ${n("case")}줄 — DB에는 다른 배치로 따로 들어갑니다. 노란 칸을 확인해 주세요` : "",
   ].filter(Boolean).join("\n");

@@ -14,7 +14,7 @@ import { cleanVarWork, WORK_VAR_KEYS } from "./work.js";
 
 /** RFC 4180 CSV — 따옴표 안 쉼표·줄바꿈·"" 처리, BOM·CRLF 허용 */
 export function parseCsv(text) {
-  const s = String(text || "").replace(/^﻿/, "");
+  const s = String(text || "").replace(/^\uFEFF/, "");
   const rows = [];
   let row = [], cell = "", q = false;
   for (let i = 0; i < s.length; i++) {

@@ -19,7 +19,6 @@ export const dash = (v) => (v == null || v === "" || v === "-" ? "—" : v);
 export const fmtDate = (d) => (d ? String(d).replace(/-/g, ".") : "—");
 export const todayLocal = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()); };
 export const clone = (o) => JSON.parse(JSON.stringify(o));
-const uid = (p) => p + Math.random().toString(36).slice(2, 6);
 
 export const RESULT_LABEL = { ok: "합격", warn: "조정", ng: "NG", plan: "예정", "": "—" };
 
@@ -392,7 +391,6 @@ export const imgUrl = (pid, name) => `/img/${encodeURIComponent(pid)}/${encodeUR
 export const thumbUrl = (pid, name, w) => `/api/thumb/${encodeURIComponent(pid)}/${encodeURIComponent(name)}?w=${w}`;
 export const vName = (v) => (v && (v.colorName || v.colorCode)) || "기본";
 export const vImg = (pid, v) => (v && v.images && v.images.length ? imgUrl(pid, v.images[0]) : "");
-const mixCount = (p, v) => (v && v.mixes ? v.mixes.length : 0);
 export const layers = (v) => Array.from(new Set((v && v.mixes ? v.mixes : []).map((m) => m.layer).filter(Boolean)))
   .sort((a, b) => { const na = parseInt(String(a), 10) || 0, nb = parseInt(String(b), 10) || 0; return na - nb; });
 export const inCart = (pid, vid) => App.cart.some((c) => c.pid === pid && c.vid === vid);

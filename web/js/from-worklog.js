@@ -6,7 +6,7 @@
  *
  * 되돌리기: ⋯ 메뉴·새 시편 화면의 버튼과 이 파일·worklog-draft.js 를 지우면 된다.
  */
-import { $, $$, App, apiGet, byId, confirmDialog, esc, fmtDate, toast } from "./core.js";
+import { $$, App, apiGet, byId, confirmDialog, esc, fmtDate, toast } from "./core.js";
 import { newDoc } from "./editor.js";
 import { applyWorklogDraft, draftHasContent, jobMatches } from "./worklog-draft.js";
 

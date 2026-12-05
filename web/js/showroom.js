@@ -17,7 +17,7 @@ import { rateHTML, bindRate } from "./rating.js";
 import { platesOf, workOf } from "./work.js";
 import { FIELD_LABEL, vehicleInfo } from "./report-rules.js";
 import {
-  CHIP, FAN, GRID, VIEW3D, COLS, fitColumns, orderVars, fanSlots, restLayout, fanLayout, layoutGroups, maxScroll, rowVisible, flowSlots, loupeZoom,
+  CHIP, GRID, COLS, fitColumns, orderVars, fanSlots, restLayout, fanLayout, layoutGroups, maxScroll, rowVisible, flowSlots, loupeZoom,
 } from "./show-rules.js";
 
 const CLOSE_DELAY = 2000;   // 펼친 묶음에서 마우스가 벗어난 뒤 접히기까지(ms)
@@ -443,8 +443,6 @@ function go(i) {
   PK.i = i;
   paintPick();
 }
-
-const fullOf = (p, v) => (v.images && v.images[0] ? imgUrl(p.id, v.images[0]) : "");
 
 function openPick(p, vars, i, ctx, from) {
   if (!vars.length) return;

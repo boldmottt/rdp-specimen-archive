@@ -1,5 +1,5 @@
 /* RDP 시편 아카이브 — 시편 상세 · 배합표 · 예상색 */
-import { $, $$, App, apiGet, apiPost, apiPut, byId, clearNewPhotos, clone, confirmDialog, dash, deriveId, esc, flushNewPhotos, fmtDate, html, imgUrl, inCart, layers, paintDots, raw, RESULT_LABEL, revOf, saveLS, toast, toggleCart, todayLocal, vName, varOf } from "./core.js";
+import { $, $$, App, apiGet, apiPost, apiPut, byId, clearNewPhotos, clone, confirmDialog, dash, deriveId, esc, fmtDate, html, imgUrl, inCart, layers, paintDots, raw, RESULT_LABEL, revOf, saveLS, toast, toggleCart, todayLocal, vName, varOf } from "./core.js";
 import { inlineSave, inlineSettled, startInline } from "./inline.js";
 import { focusMissingRequired, saveNewPattern } from "./catalog.js";
 import { showPlate } from "./plates.js";
@@ -43,15 +43,6 @@ function sampleVal(p, v, key) {
   if (key === "company") return p.client || "";
   if (key === "project") return p.project || "";
   return ((p.label || {})[key]) || "";
-}
-
-function layerPatLabel(v, layer, p) {
-  const custom = ((v && v.layerPatterns) || {})[layer];
-  if (custom && String(custom).trim()) return String(custom).trim();
-  const plate = layerPlate(v, layer);
-  const auto = plate ? platePatterns(plate).map((x) => x.label) : [];
-  if (auto.length) return auto.join(" · ");
-  return p ? p.pattern.code : "";
 }
 
 export function layerPlate(v, layer) {

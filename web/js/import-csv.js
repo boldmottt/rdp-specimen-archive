@@ -6,7 +6,7 @@
  *
  * 되돌리기: catalog.js 의 메뉴 한 줄과 이 파일·csv-import.js 를 지우면 된다.
  */
-import { $, App, apiPut, byId, clone, deriveId, esc, markSaved, normalizeDoc, revOf, toast } from "./core.js";
+import { App, apiPut, byId, clone, deriveId, esc, markSaved, normalizeDoc, revOf, toast } from "./core.js";
 import { buildImport, parseCsv, TEMPLATE_HEAD, TEMPLATE_ROW } from "./csv-import.js";
 import { csvText } from "./bulk-rules.js";
 import { newDoc } from "./editor.js";
