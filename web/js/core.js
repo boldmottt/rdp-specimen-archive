@@ -279,6 +279,33 @@ export function invalidateColors(pid, vid) {
   // 여기서 지우면 시편을 하나 저장할 때마다 '색 가까운 순'이 조용히 풀린다.
 }
 
+/**
+ * 시편 ID 가 바뀌었을 때(대표 제안차종·패턴 코드를 고쳐 파일 이름이 바뀜) 옛 ID 를 들고 있는 곳을 모두 새 ID 로.
+ *   제안 바구니 · 제안 코멘트(pid::vid) · 나란히 비교 목록 · 편집 선택 · 기준색
+ * 예전에는 바구니·코멘트만 옮겨, 비교 목록과 기준색이 없는 시편을 가리켰다.
+ */
+export function remapPid(prevId, newId) {
+  if (!prevId || !newId || prevId === newId) return;
+  (App.cart || []).forEach((c) => { if (c.pid === prevId) c.pid = newId; });
+  const cm = (App.prop && App.prop.comments) || {};
+  Object.keys(cm).forEach((k) => {
+    const i = k.indexOf("::");
+    if (i < 0 || k.slice(0, i) !== prevId) return;
+    cm[newId + k.slice(i)] = cm[k];
+    delete cm[k];
+  });
+  if (App.sel && App.sel.has(prevId)) { App.sel.delete(prevId); App.sel.add(newId); }
+  if (App.refColor && App.refColor.pid === prevId) App.refColor = { ...App.refColor, pid: newId };
+  try {
+    const list = JSON.parse(localStorage.getItem("rdp2-compare"));   // compare-page.js 의 목록
+    if (Array.isArray(list) && list.some((x) => x && x.pid === prevId)) {
+      localStorage.setItem("rdp2-compare", JSON.stringify(list.map((x) => (x && x.pid === prevId ? { ...x, pid: newId } : x))));
+    }
+  } catch (e) { /* 저장소를 못 쓰면 비교 목록만 그대로 */ }
+  invalidateColors();
+  saveLS();
+}
+
 export async function apiUpload(pid, vid, slot, blob, crop) {
   const q = crop ? `?slot=${slot}&x=${crop.x}&y=${crop.y}&w=${crop.w}&h=${crop.h}` : `?slot=${slot}`;
   const r = await fetch(`/api/image/${encodeURIComponent(pid)}/${encodeURIComponent(vid)}${q}`, {

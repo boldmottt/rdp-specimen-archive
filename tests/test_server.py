@@ -664,6 +664,44 @@ class LeftoverTests(Base):
         self.assertTrue(os.path.exists(os.path.join(server.ORIG, "P-N01", "x.jpg")))
 
 
+class CreatedAtTests(Base):
+    """만든 날(createdAt)은 서버가 정한다 — 목차의 '이번 달 추가'가 이 값으로 센다."""
+
+    def saved(self, pid):
+        with open(os.path.join(server.PATTERNS, pid + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_new_pattern_gets_today_even_if_copied_date_sent(self):
+        d = pattern("P-N02", "P", "N02", [{"id": "v01"}], rev=None)
+        d["createdAt"] = "2020-01-01T00:00:00"          # 복제한 원본의 날짜를 들고 와도
+        st, r = self.put("P-N02", d, create=True)
+        self.assertEqual(st, 200, r)
+        first = self.saved("P-N02")["createdAt"]
+        self.assertTrue(first.startswith(time.strftime("%Y-%m-%d")), first)
+        again = self.saved("P-N02")
+        again["createdAt"] = "1999-01-01T00:00:00"     # 다시 저장할 때 다른 값을 보내도 처음 값 그대로
+        st, r = self.put("P-N02", again, rev=server.doc_rev(again))
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.saved("P-N02")["createdAt"], first)
+
+    def test_old_pattern_without_date_is_not_given_one(self):
+        doc = pattern("P-W01", "P", "W01", [{"id": "v01"}])
+        self.write_pattern(doc)
+        st, r = self.put("P-W01", doc, rev=server.doc_rev(doc))
+        self.assertEqual(st, 200, r)
+        self.assertNotIn("createdAt", self.saved("P-W01"))   # 모르는 날을 지어내지 않는다
+
+    def test_rename_keeps_created_at(self):
+        doc = pattern("P-W01", "P", "W01", [{"id": "v01"}])
+        doc["createdAt"] = "2026-01-02T03:04:05"
+        self.write_pattern(doc)
+        d = json.loads(json.dumps(doc))
+        d["pattern"]["code"] = "W07"
+        st, r = self.put("P-W07", d, rev=server.doc_rev(doc), rename_from="P-W01")
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.saved("P-W07")["createdAt"], "2026-01-02T03:04:05")
+
+
 class RenameDbTests(Base):
     def setUp(self):
         super().setUp()
@@ -1636,14 +1674,14 @@ class VarWorkTests(Base):
             "work": {"place": "미성통상", "worker": "김동훈 부장", "machine": "1호기"},
             "variations": [
                 {"id": "v01", "images": []},
-                {"id": "v02", "images": [], "work": {"place": "API", "worker": "이석희", "volume": "5"}},
+                {"id": "v02", "images": [], "work": {"place": "API", "worker": "이몽룡", "volume": "5"}},
             ],
         }
         self.write_pattern(doc)
         st, r = self.req("GET", "/api/patterns")
         self.assertEqual(st, 200, r)
         got = next(x for x in r["patterns"] if x["id"] == "P-WORK")
-        self.assertEqual(got["variations"][1]["work"], {"place": "API", "worker": "이석희", "volume": "5"})
+        self.assertEqual(got["variations"][1]["work"], {"place": "API", "worker": "이몽룡", "volume": "5"})
         self.assertNotIn("work", got["variations"][0])
 
 
@@ -1730,6 +1768,18 @@ class PlateListTests(Base):
         self.assertEqual(st, 200)
         self.assertEqual(r["plates"], [])
         self.assertIn("동판 표", r["dbError"])
+
+    def test_one_plate_without_plate_tables_is_not_found(self):
+        # 예전에는 'no such table: plates' 를 400 으로 그대로 내보냈다(배합 탭을 열 때마다 오류)
+        st, r = self.req("GET", "/api/plate/26_001")    # 테스트 DB 에는 rdp_mixes 만 있다
+        self.assertEqual(st, 404, r)
+        self.assertNotIn("no such table", str(r))
+
+    def test_one_plate_with_patterns(self):
+        self.make_tables()
+        st, r = self.req("GET", "/api/plate/26_001")
+        self.assertEqual(st, 200, r)
+        self.assertEqual([u["code"] for u in r["usedBy"]], ["W01", "W02"])
 
 
 class MixWorklogCheckTests(Base):

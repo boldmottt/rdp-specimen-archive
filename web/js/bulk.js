@@ -10,7 +10,7 @@
  * 되돌리기: 이 파일을 지우고 catalog.js 의 선택 관련 3줄(체크박스·선택 바·bindPicks)을 빼면 원상복구.
  * 데이터는 PUT 저장이라 서버 _backup 에 이전 파일이 남는다(자동 백업).
  */
-import { $, App, apiPut, byId, clone, esc, markSaved, revOf, toast, vName } from "./core.js";
+import { $, App, apiPut, byId, clone, deriveId, esc, markSaved, remapPid, revOf, toast } from "./core.js";
 import { applySpec, BULK_HINT, csvRows, csvText, scopeVids } from "./bulk-rules.js";
 import { workOf } from "./work.js";
 
@@ -147,13 +147,22 @@ export function openBulkDialog(rerender, hitsOf) {
     // 패턴당 PUT 1회, 순차. 저장할 때마다 rev 가 올라가므로 반드시 응답의 새 rev 를 반영한다.
     for (const { p, doc } of ps) {
       try {
-        const r = await apiPut(`/api/patterns/${encodeURIComponent(p.id)}`, doc, revOf(p));
+        // 대표 제안차종을 바꾸면 ID(파일 이름)도 따라 바꾼다 — 편집기에서 바꾼 것과 같게.
+        //   그대로 두면 ID 와 화면 값이 어긋나, 옛 대표 제안차종으로 같은 코드의 새 시편을 만들 때 '이미 있습니다'가 났다
+        const nid = doc.project !== p.project ? deriveId(doc.project, (doc.pattern || {}).code) : "";
+        const rename = nid && nid !== p.id ? nid : "";
+        if (rename && byId(rename)) throw new Error(`'${rename}' 시편이 이미 있어 대표 제안차종을 바꾸지 못했습니다`);
+        const id = rename || p.id;
+        doc.id = id;
+        const r = await apiPut(`/api/patterns/${encodeURIComponent(id)}`, doc, revOf(p), false, rename ? p.id : "");
         const saved = markSaved(doc, r);
+        if (r.renamedFrom) saved.renamedFrom = r.renamedFrom; else delete saved.renamedFrom;
         saved._sel = p._sel;
         saved._mtime = Date.now();
         const i = App.patterns.findIndex((x) => x.id === p.id);
         if (i >= 0) App.patterns[i] = saved;
         App.sel.delete(p.id);
+        if (rename) remapPid(p.id, id);     // 바구니·코멘트·비교 목록이 새 ID 를 따라가게
         ok++;
       } catch (e) {
         failedPids.push(p.id);
@@ -177,7 +186,7 @@ export function openBulkDialog(rerender, hitsOf) {
 
 /** 지금 목록(검색에 걸린 것)을 CSV 로 내려받는다. vidsOf(pid) = 걸린 컬러 id */
 export function downloadCsv(list, vidsOf) {
-  const rows = csvRows(list, vidsOf, vName, workOf);   // 컬러별 유효 작업정보까지 내보낸다
+  const rows = csvRows(list, vidsOf, workOf);   // 컬러별 유효 작업정보까지 내보낸다
   if (rows.length <= 1) { toast("내보낼 시편이 없습니다"); return; }
   const d = new Date();
   const pad = (n) => String(n).padStart(2, "0");

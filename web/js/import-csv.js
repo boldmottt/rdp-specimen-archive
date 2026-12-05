@@ -78,8 +78,9 @@ export function openCsvImport(onDone) {
   dlg.className = "recipe-preview csv-import";
   dlg.innerHTML = `<button class="mini-btn recipe-close" type="button">닫기</button>
     <h3>CSV로 시편 일괄 등록</h3>
-    <p class="recipe-help">한 줄이 컬러 하나입니다. 프로젝트+패턴코드가 같은 줄은 한 시편으로 묶습니다.
-      머리줄은 <b>CSV로 내보내기</b>와 같아서, 내보낸 파일을 고쳐 다시 올릴 수 있어요. 이미 있는 컬러는 덮어쓰지 않습니다.</p>
+    <p class="recipe-help">한 줄이 컬러 하나입니다. 대표 제안차종+패턴코드가 같은 줄은 한 시편으로 묶습니다.
+      머리줄은 <b>CSV로 내보내기</b>와 같아서, 내보낸 파일을 고쳐 다시 올릴 수 있어요.
+      이미 있는 시편에는 <b>새 컬러만</b> 더합니다 — 있는 컬러와 패턴 정보는 덮어쓰지 않아요.</p>
     <div class="ci-tools"><button type="button" class="btn-line" id="ci-tpl">양식 내려받기</button>
       <label class="btn-dark ci-file">CSV 파일 고르기<input type="file" accept=".csv,text/csv" hidden></label></div>
     <div class="ci-body"></div>

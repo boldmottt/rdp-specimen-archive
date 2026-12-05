@@ -227,11 +227,13 @@ input[type=checkbox],input[type=radio]{accent-color:var(--brand-700)}
 
 /* ── 빈 화면 (Untitled EmptyState) ── */
 .empty-wrap{margin-top:16px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--sh-xs)}
-.empty{max-width:512px;margin:0 auto;display:flex;flex-direction:column;align-items:center;text-align:center;gap:16px;padding:48px 24px}
-.empty .ic{width:48px;height:48px;border-radius:var(--r-lg);border:1px solid var(--line);background:var(--surface);box-shadow:var(--sh-xs);display:grid;place-items:center;color:var(--ink-2)}
-.empty h3{margin:0;font-size:16px;font-weight:600;color:var(--ink)}
-.empty p{margin:4px 0 0;font-size:14px;line-height:1.5;color:var(--ink-3)}
-.empty .acts{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:4px}
+/* .empty-wrap 안에서만 — 'empty' 는 다른 곳에서도 '비어 있음' 표시로 쓴다(빈 LAB 칸 · 동판 없음 · 빈 제안 포인트).
+   전에는 이 규칙이 그 칸들에도 붙어 배합 표의 빈 LAB 줄이 118px 로 늘어났다 */
+.empty-wrap .empty{max-width:512px;margin:0 auto;display:flex;flex-direction:column;align-items:center;text-align:center;gap:16px;padding:48px 24px}
+.empty-wrap .empty .ic{width:48px;height:48px;border-radius:var(--r-lg);border:1px solid var(--line);background:var(--surface);box-shadow:var(--sh-xs);display:grid;place-items:center;color:var(--ink-2)}
+.empty-wrap .empty h3{margin:0;font-size:16px;font-weight:600;color:var(--ink)}
+.empty-wrap .empty p{margin:4px 0 0;font-size:14px;line-height:1.5;color:var(--ink-3)}
+.empty-wrap .empty .acts{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:4px}
 .empty-state h2{font-size:16px;font-weight:600}
 .empty-state p{font-size:14px;color:var(--ink-3)}
 

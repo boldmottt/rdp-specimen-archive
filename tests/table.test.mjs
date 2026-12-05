@@ -71,10 +71,13 @@ test("공통값 칸 표시 — 고객·태그·상속한 작업자는 공통, �
   assert.equal(isShared(C.client, P2, P2.variations[0]), false);   // 컬러 하나뿐
 });
 
-test("입력 도우미 — 많이 쓴 값 순, 날짜·태그 칸은 없음", async () => {
-  const { suggestValues } = await import("../web/js/table-rules.js");
-  const ps = [P1, P2, { ...P2, id: "C", variations: [{ id: "v1", status: "승인" }] }];
-  assert.deepEqual(suggestValues(ps, "status"), ["승인", "샘플"]);
+test("입력 도우미 — 많이 쓴 값 순, 날짜·태그 칸은 없음 · 상태는 기본 순서가 먼저", async () => {
+  const { suggestValues, statusChoices, STATUS_ORDER } = await import("../web/js/table-rules.js");
+  const ps = [P1, P2, { ...P2, id: "C", variations: [{ id: "v1", status: "승인" }] },
+    { ...P2, id: "D", work: { worker: "박" }, variations: [{ id: "v1", status: "재작업" }, { id: "v2", status: "재작업" }] }];
+  assert.deepEqual(suggestValues(ps, "worker"), ["박", "김"], "많이 쓴 값 순");
+  assert.deepEqual(suggestValues(ps, "status"), STATUS_ORDER.concat(["재작업"]), "기본 상태 다음에 아카이브에서 쓰는 다른 값");
+  assert.deepEqual(statusChoices(ps), suggestValues(ps, "status"), "편집기·시편 화면과 같은 목록");
   assert.deepEqual(suggestValues(ps, "date"), []);
   assert.deepEqual(suggestValues(ps, "tags"), []);
 });

@@ -723,7 +723,7 @@ function railHTML() {
       <select id="or-sort" aria-label="순서 정렬">
         <option value="">정렬…</option>
         <option value="code">코드순</option>
-        <option value="proj">프로젝트→코드순</option>
+        <option value="proj">대표 제안차종→코드순</option>
       </select>
     </div>
     <div class="or-undo" id="or-undo">${orderHistory.canUndo() ? `방금 순서 변경 · <button type="button" id="or-undo-btn">되돌리기</button>` : ""}</div>

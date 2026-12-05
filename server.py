@@ -1386,7 +1386,10 @@ def read_plate_info(lot: str):
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     try:
-        row = con.execute("SELECT * FROM plates WHERE lot_no=?", (lot,)).fetchone()
+        try:
+            row = con.execute("SELECT * FROM plates WHERE lot_no=?", (lot,)).fetchone()
+        except sqlite3.OperationalError:
+            return None          # 동판 표가 없는 DB(예: 배합 표만 있는 DB) — 모르는 동판과 같게(list_plates 와 같은 태도)
         if not row:
             return None
         used = con.execute("""
@@ -3491,6 +3494,13 @@ class Handler(BaseHTTPRequestHandler):
             if rf and (rf.get("project") or "", rf.get("code") or "") != new_key:
                 doc["renamedFrom"] = rf
 
+        # 만든 날은 서버가 정한다 — 새 파일이면 지금, 있던 파일이면 처음 값 그대로.
+        #   (예전에는 앱으로 만든 시편에 만든 날이 없어 목차의 '이번 달 추가'가 늘 0이었고,
+        #    복제한 시편은 원본의 만든 날을 그대로 들고 왔다)
+        if prev is None and not os.path.exists(src_path):
+            doc["createdAt"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        elif isinstance(prev, dict) and prev.get("createdAt"):
+            doc["createdAt"] = prev["createdAt"]
         warns = reference_warnings(doc)   # 디스크를 건드리기 전에 계산 (여기서 실패하면 파일은 그대로)
         stamp_doc(doc)
         if prev is not None or os.path.exists(src_path):

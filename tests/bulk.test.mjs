@@ -14,7 +14,7 @@ import { applySpec, csvCell, csvRows, csvText, CSV_HEAD, scopeVids } from "../we
 const doc = () => ({
   id: "P1", project: "MQ5",
   pattern: { code: "G-1", name: "", nameKo: "", tags: ["컬러세미나"] },
-  work: { worker: "이석희", sop: "", plate: ["26_012"] },
+  work: { worker: "홍길동", sop: "", plate: ["26_012"] },
   variations: [
     { id: "v01", status: "가승인", rev: "0", layerPlates: { "1도": "26_015" } },
     { id: "v02", status: "작업중", rev: "1", layerPlates: { "1도": "26_015" } },
@@ -35,12 +35,12 @@ test("작업자·양산 일정은 시편(패턴) 단위", () => {
   assert.equal(d.work.sop, "2027-01");
 });
 
-test("프로젝트도 일괄로 바꾼다 — 패턴 단위, ID 는 그대로", () => {
+test("대표 제안차종도 일괄로 바꾼다 — 패턴 단위(파일 ID 는 저장할 때 bulk.js 가 옮긴다)", () => {
   const d = doc();
   const n = applySpec(d, { project: "NX5a" }, new Set(["v02"]));
   assert.equal(n, 1);                        // 컬러 범위와 무관하게 패턴당 1칸
   assert.equal(d.project, "NX5a");
-  assert.equal(d.id, "P1");                  // 파일 ID 는 건드리지 않는다
+  assert.equal(d.id, "P1");                  // 이 함수는 파일 ID 를 건드리지 않는다(ID 는 저장할 때 bulk.js 가 옮긴다)
   assert.equal(applySpec(d, { project: "NX5a" }, null), 0);   // 같은 값이면 0칸
   assert.equal(applySpec(d, { project: "  " }, null), 0);     // 빈 칸은 변경 안 함
 });
@@ -101,12 +101,15 @@ test("CSV 행 — 걸린 컬러만, 머리글 포함, BOM+CRLF", () => {
       { id: "v02", colorCode: "F3024", colorName: "실버", status: "작업중", date: "", rev: "1", mixes: [] },
     ],
   };
-  const rows = csvRows([p], () => ["v01"], () => "블랙");
+  const rows = csvRows([p], () => ["v01"]);
   assert.equal(rows.length, 2, "머리글 + 걸린 1행");
   assert.deepEqual(rows[0], CSV_HEAD);
-  assert.equal(rows[1][3], "B3961");
-  assert.equal(rows[1][8], "1도=26_015", "도수별 동판");
-  assert.equal(rows[1][9], 2, "배합수");
+  const at = (h) => rows[1][rows[0].indexOf(h)];
+  assert.equal(at("대표 제안차종"), "MQ5");
+  assert.equal(at("컬러코드"), "B3961");
+  assert.equal(at("컬러명"), "블랙");
+  assert.equal(at("동판(도수별)"), "1도=26_015", "도수별 동판");
+  assert.equal(at("배합수"), 2, "배합수");
 
   const text = csvText(rows);
   assert.ok(text.startsWith("\ufeff"), "BOM");
@@ -115,7 +118,7 @@ test("CSV 행 — 걸린 컬러만, 머리글 포함, BOM+CRLF", () => {
 
 test("CSV 행 — 컬러 범위가 없으면 전부", () => {
   const p = { project: "P", pattern: { code: "G-2" }, work: {}, variations: [{ id: "a" }, { id: "b" }] };
-  assert.equal(csvRows([p], null, null).length, 3);
+  assert.equal(csvRows([p], null).length, 3);
 });
 
 /* --- 검색으로 숨긴 시편 (리뷰 지적 1번) -------------------------------------
@@ -149,11 +152,11 @@ test("CSV — workOf 를 넘기면 작업정보 4열이 붙고, 안 넘기면 �
   const p = { project: "P", pattern: { code: "G-1" }, work: { place: "미성통상", worker: "김동훈" },
     variations: [{ id: "a" }, { id: "b", work: { place: "API" } }] };
   const wf = (pp, v) => ({ ...pp.work, ...(v.work || {}) });      // 실제 workOf 와 같은 모양
-  const withWork = csvRows([p], null, null, wf);
+  const withWork = csvRows([p], null, wf);
   assert.equal(withWork[0].length, CSV_HEAD.length + 4);
   assert.deepEqual(withWork[0].slice(-4), ["작업장소", "작업자", "설비", "수량"]);
   const col = withWork[0].length - 4;               // 작업장소 열
   assert.equal(withWork[1][col], "미성통상", "v01 은 공통값 상속");
   assert.equal(withWork[2][col], "API", "v02 는 컬러 덮어쓰기");
-  assert.equal(csvRows([p], null, null)[0].length, CSV_HEAD.length, "인자 없으면 예전과 같다");
+  assert.equal(csvRows([p], null)[0].length, CSV_HEAD.length, "workOf 를 안 넘기면 작업정보 열이 없다");
 });

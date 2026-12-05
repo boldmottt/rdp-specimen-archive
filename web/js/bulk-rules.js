@@ -48,7 +48,8 @@ export function applySpec(doc, spec, vids) {
     if (!val) return;                 // 빈 칸 = 변경 안 함
     if (o[k] !== val) { o[k] = val; n++; }
   };
-  // 프로젝트는 패턴 단위 값이다(파일 ID는 건드리지 않는다 — 상세 화면에서 프로젝트만 바꾸는 것과 같다)
+  // 대표 제안차종은 패턴 단위 값이다. 이 함수는 파일 ID 를 건드리지 않는다 —
+  //   ID(파일 이름)는 저장할 때 bulk.js 가 편집기와 같은 규칙(deriveId)으로 옮긴다(서버가 이미지 폴더까지 함께 옮김)
   set(doc, "project", s(spec.project));
   set(doc.work, "worker", s(spec.worker));
   set(doc.work, "sop", s(spec.sop));
@@ -80,27 +81,37 @@ export function csvCell(v) {
   return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
 }
 
-export const CSV_HEAD = ["프로젝트", "패턴코드", "패턴명", "컬러코드", "컬러명", "상태", "작업일", "Rev",
-  "동판(도수별)", "배합수", "태그", "비고"];
+/*
+ * 내보내기 머리줄 — 화면의 칸 이름(report-rules.js FIELD_LABEL)과 같다.
+ * CSV 가져오기(csv-import.js)가 같은 이름을 읽으므로, 내보낸 파일을 고쳐 그대로 다시 올릴 수 있다.
+ * 값도 저장된 그대로 쓴다(패턴명·한글명을 한 칸에 합치거나, 빈 컬러명을 코드로 채우지 않는다).
+ * '배합수'는 보기용이라 가져올 때 건너뛴다.
+ */
+export const CSV_HEAD = ["대표 제안차종", "패턴코드", "패턴명", "한글명", "고객", "차종명", "추가 제안차종", "개발 담당자", "개발 시점", "태그",
+  "컬러코드", "컬러명", "추가 제안차종(이 컬러만)", "상태", "작업일", "Rev", "동판(도수별)", "배합수", "비고"];
+/** 작업정보 4열 — 컬러별 유효값(컬러 덮어쓰기 > 공통값) */
+export const CSV_WORK_HEAD = ["작업장소", "작업자", "설비", "수량"];
+
+const listText = (xs) => (Array.isArray(xs) ? xs : []).filter(Boolean).join(", ");
 
 /**
  * 표 행 만들기. vidsOf(pid) 는 "지금 걸린 컬러 id 배열" — 담기와 같은 범위를 쓴다.
- * vName 은 컬러 표시 이름(코드 or 이름)을 만드는 함수(core.js 의 vName)를 넘긴다.
+ * workOf(p, v) 를 넘기면 작업정보 4열(CSV_WORK_HEAD)이 뒤에 붙는다.
  */
-export function csvRows(patterns, vidsOf, vName, workOf) {
-  // workOf 를 넘기면 작업정보 4열이 뒤에 붙는다(컬러별 유효값). 안 넘기면 예전과 완전히 같다.
-  const head = workOf ? CSV_HEAD.concat(["작업장소", "작업자", "설비", "수량"]) : CSV_HEAD.slice();
+export function csvRows(patterns, vidsOf, workOf) {
+  const head = workOf ? CSV_HEAD.concat(CSV_WORK_HEAD) : CSV_HEAD.slice();
   const rows = [head];
   (patterns || []).forEach((p) => {
+    const pat = p.pattern || {};
     const hit = new Set((vidsOf ? vidsOf(p.id) : null) || (p.variations || []).map((v) => v.id));
     (p.variations || []).forEach((v) => {
       if (!hit.has(v.id)) return;
-      const plates = Object.entries(v.layerPlates || {}).map(([k, x]) => `${k}=${x}`).join(" / ")
-        || (p.work.plate || []).join(" / ");
+      const plates = Object.entries(v.layerPlates || {}).filter(([, x]) => x).map(([k, x]) => `${k}=${x}`).join(" / ")
+        || ((p.work || {}).plate || []).join(" / ");
       const base = [
-        p.project, p.pattern.code, [p.pattern.name, p.pattern.nameKo].filter(Boolean).join(" "),
-        v.colorCode, vName ? vName(v) : (v.colorName || v.colorCode), v.status, v.date, v.rev,
-        plates, (v.mixes || []).length, (p.pattern.tags || []).join(", "), v.note,
+        p.project, pat.code, pat.name, pat.nameKo, p.client, p.projectName, listText(pat.vehicles), pat.developer, pat.devDate,
+        listText(pat.tags),
+        v.colorCode, v.colorName, listText(v.vehicles), v.status, v.date, v.rev, plates, (v.mixes || []).length, v.note,
       ];
       if (workOf) {
         const w = workOf(p, v) || {};

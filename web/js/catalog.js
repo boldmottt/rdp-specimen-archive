@@ -15,6 +15,8 @@ import { openBakeDialog } from "./bake-dialog.js";
 import { bindRate, rateHTML } from "./rating.js";
 import { setView, viewSwitchHTML, bodyHTML, bindBody } from "./views.js";
 import { workOf } from "./work.js";
+// 저장 전 정리 — 편집기 저장과 같은 규칙(tests/doc-rules.test.mjs)
+import { layerNoMissing, prepareDoc } from "./doc-rules.js";
 // 연출 보기(테이블 위 샘플 묶음) — 같은 목록·같은 거르기, 보여 주는 방식만 다르다
 import { SHOW, showHTML, showToolsHTML, showHintHTML, bindShow } from "./showroom.js";
 
@@ -361,7 +363,7 @@ export function renderCatalog() {
   const activeHTML = (() => {
     const toks = tokenize(App.q);
     const proj = App.project !== "all"
-      ? `<span class="achip"><span class="achip-k">대표 제안차종</span>${esc(App.project || "미지정")}<button type="button" data-rmproj aria-label="프로젝트 조건 빼기">×</button></span>` : "";
+      ? `<span class="achip"><span class="achip-k">대표 제안차종</span>${esc(App.project || "미지정")}<button type="button" data-rmproj aria-label="대표 제안차종 조건 빼기">×</button></span>` : "";
     if (!toks.length && !proj) return "";
     return `<div class="activebar" aria-label="적용된 조건">${proj}${toks.map((t) =>
       `<span class="achip${t.raw.startsWith("-") ? " neg" : ""}">${esc(t.raw)}<button type="button" data-rmtok="${esc(t.raw)}" aria-label="${esc(t.raw)} 빼기">×</button></span>`).join("")}` +
@@ -430,7 +432,7 @@ export function renderCatalog() {
             }).join("")}
           </div>
           <button class="tool" id="selall" title="지금 조건에 걸린 컬러만 제안서에 담기·빼기">${allIn ? `${hitCount}개 빼기` : `${hitCount}개 담기`}</button>
-          <button class="tool filtertoggle" id="filtertoggle" aria-controls="filterbar" aria-expanded="${filtersOpen ? "true" : "false"}" title="프로젝트·저장된 검색·태그 펼치기">필터 ▾${filterCount ? ` ${filterCount}` : ""}</button>
+          <button class="tool filtertoggle" id="filtertoggle" aria-controls="filterbar" aria-expanded="${filtersOpen ? "true" : "false"}" title="대표 제안차종·저장된 검색·태그 펼치기">필터 ▾${filterCount ? ` ${filterCount}` : ""}</button>
           <div class="more">
             <button class="tool" id="morebtn" aria-haspopup="true" aria-expanded="false" aria-label="더보기">⋯</button>
             <div class="menu" id="moremenu" hidden>
@@ -438,7 +440,7 @@ export function renderCatalog() {
               <button type="button" data-act="csvin">CSV 가져오기 (일괄 등록)</button>
               <button type="button" data-act="sync">DB 동기화</button>
               <button type="button" data-act="none">결과 빼기 (${hitCount}개)</button>
-              <button type="button" data-act="board">${App.project === "all" ? "컬러 보드 (프로젝트 선택)" : `${esc(App.project)} 컬러 보드`}</button>
+              <button type="button" data-act="board">${App.project === "all" ? "컬러 보드 (대표 제안차종 선택)" : `${esc(App.project)} 컬러 보드`}</button>
               <button type="button" data-act="fromwl">작업일지에서 새 시편</button>
               <button type="button" data-act="report">개발 실적 보고서</button>
               <button type="button" data-act="tidy">정리 도구</button>
@@ -450,7 +452,7 @@ export function renderCatalog() {
           </div>
         </div>
         <div class="fp-res">
-          ${App.project !== "all" ? `<a class="tool board-link" id="boardbtn" href="#/board/${encodeURIComponent(App.project)}" title="지금 프로젝트의 컬러 보드">${esc(App.project)} 컬러 보드 →</a>` : ""}
+          ${App.project !== "all" ? `<a class="tool board-link" id="boardbtn" href="#/board/${encodeURIComponent(App.project)}" title="지금 대표 제안차종의 컬러 보드">${esc(App.project)} 컬러 보드 →</a>` : ""}
           ${App.refColor ? (() => {
             const rp = byId(App.refColor.pid), rv = rp && varOf(rp, App.refColor.vid);
             const label = rp ? `${rp.pattern.code} ${rv ? vName(rv) : App.refColor.vid}` : App.refColor.vid;
@@ -768,6 +770,10 @@ export function focusMissingRequired() {
 export async function saveNewPattern() {
   const d = App.newDraft;
   if (!d) return;
+  // 앞뒤 공백 — 파일 ID·DB 키·라벨에 그대로 들어간다(공백만 적은 칸은 빈 칸으로 본다)
+  d.project = String(d.project || "").trim();
+  d.pattern = d.pattern || {};
+  d.pattern.code = String(d.pattern.code || "").trim();
   // 전에는 알림만 뜨고 그 칸이 화면 아래쪽 어디에 있는지 찾아야 했다 → 그 칸으로 데려가 연다
   if (focusMissingRequired()) return;
   // 파일 ID는 편집기·사진 업로드와 같은 규칙(deriveId) — 다르면 저장 전에 올린 사진이 다른 폴더로 갔다
@@ -784,6 +790,9 @@ export async function saveNewPattern() {
     }
     return;
   }
+  // 편집기 저장과 같은 정리(빈 라벨 덮어쓰기 · 공통값과 같은 컬러별 작업값 · 배합 순서)
+  prepareDoc(d);
+  if (layerNoMissing(d) && !(await confirmDialog({ title: "구분 표기를 확인해 주세요", body: "구분이 'Padprint Layer'로 끝나 있습니다 (도수 숫자 없음).\n그대로 저장할까요?", ok: "저장" }))) return;
   const payload = { ...JSON.parse(JSON.stringify(d)), id };
   try {
     let r = await apiPut(`/api/patterns/${encodeURIComponent(id)}`, payload, exists ? revOf(exists) : "", !exists);

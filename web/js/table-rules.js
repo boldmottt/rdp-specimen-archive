@@ -51,6 +51,7 @@ export function isShared(c, p, v) {
 export function suggestValues(patterns, key, limit = 40) {
   const c = COL[key];
   if (!c || !c.edit || c.edit === "tags" || c.type === "date") return [];
+  if (key === "status") return statusChoices(patterns).slice(0, limit);
   const m = new Map();
   (patterns || []).forEach((p) => (p.variations || []).forEach((v) => {
     const x = t(c.get(p, v));
@@ -120,6 +121,19 @@ export function applyCell(doc, vid, key, value) {
 
 /** 상태 칸의 기본 순서 — 여기 없는 값은 가나다순으로 뒤에 붙는다 */
 export const STATUS_ORDER = ["의뢰", "작업중", "샘플", "가승인", "승인", "보류", "반려"];
+
+/**
+ * 상태 입력 도우미(datalist) — 기본 순서(STATUS_ORDER)가 먼저, 그다음 아카이브에서 쓰는 다른 값(많이 쓴 순).
+ * 편집기 · 시편 화면 · 표 보기가 같은 목록을 쓴다(승인 집계는 '승인'·'가승인' 글자 그대로 센다 — 오타를 줄이려고).
+ */
+export function statusChoices(patterns) {
+  const m = new Map();
+  (patterns || []).forEach((p) => (p.variations || []).forEach((v) => {
+    const x = t(v.status);
+    if (x && !STATUS_ORDER.includes(x)) m.set(x, (m.get(x) || 0) + 1);
+  }));
+  return STATUS_ORDER.concat([...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko")).map(([x]) => x));
+}
 
 /** 묶을 수 있는 기준. get(p, v) → 묶음 이름('' 은 '없음' 묶음) */
 export const GROUPS = [

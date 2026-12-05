@@ -1,17 +1,41 @@
 /* RDP 시편 아카이브 — 편집 서랍 (기본 · 컬러 · 배합 · 이미지 · JSON) */
 import { KIND_LABEL, parsePatternCode } from "./report-rules.js";
-import { $, $$, App, RESULT_LABEL, apiDelete, apiGet, apiPost, apiPut, byId, clone, colorNameFor, confirmDialog, deriveId, esc, flushNewPhotos, imgUrl, markSaved, normalizeDoc, revOf, saveLS, toast, todayLocal, vName } from "./core.js";
+import { normMonth } from "./csv-import.js";
+import { statusChoices } from "./table-rules.js";
+import { $, $$, App, RESULT_LABEL, apiDelete, apiGet, apiPost, apiPut, byId, clone, colorNameFor, confirmDialog, deriveId, esc, flushNewPhotos, imgUrl, markSaved, normalizeDoc, remapPid, revOf, saveLS, toast, todayLocal, vName } from "./core.js";
 import { renderCatalog } from "./catalog.js";
-import { addInkTag, bindRecipePreviews, inkInfo, inkLabel, inkOrder, inkPool, labOf, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate, syncLayerPlates } from "./detail.js";
+import { addInkTag, bindRecipePreviews, inkInfo, inkLabel, inkOrder, inkPool, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate } from "./detail.js";
 import { renderCart } from "./proposal.js";
 // 태그 자동완성 — 기존 태그를 골라 넣게 한다 (web/js/search.js)
 import { bindTagInput } from "./search.js";
 import { valueCounts, canonical, isNewValue } from "./facets.js";
-import { WORK_VAR_KEYS, WORK_PATTERN_KEYS, cleanVarWork, overrides } from "./work.js";
+import { WORK_VAR_KEYS, WORK_PATTERN_KEYS, overrides } from "./work.js";
+// 저장 전 정리 — 「새 시편」 화면 저장과 같은 규칙(tests/doc-rules.test.mjs)
+import { layerNoMissing, prepareDoc } from "./doc-rules.js";
 import { startCrop } from "./crop.js";
+// 배합 입력 규칙(다음 배치 이름 · 숫자 읽기 · 중복 표시) — 화면 없이 검사한다(tests/mix-rules.test.mjs)
+import { blankMix, copyMixTo, inkSum, layerNo, mixIssues, mixOrder, nextBatch, normLayer, parseAmount, parseLab } from "./mix-rules.js";
 import { rerender } from "./main.js";
 
 /* ---------------- editor drawer ---------------- */
+// 마우스·손가락을 누르고 있는 동안에는 서랍을 다시 그리지 않는다.
+// (칸의 change 는 다른 버튼을 누르는 순간 돈다 — 그때 다시 그리면 누르던 버튼이 사라져 클릭이 없어진다)
+let pointerHeld = false;
+document.addEventListener("pointerdown", () => { pointerHeld = true; }, true);
+const releasePointer = () => { pointerHeld = false; };
+document.addEventListener("pointerup", releasePointer, true);
+document.addEventListener("pointercancel", releasePointer, true);
+function afterPointer(fn) {
+  if (!pointerHeld) { setTimeout(fn, 0); return; }
+  const done = () => {
+    document.removeEventListener("pointerup", done, true);
+    document.removeEventListener("pointercancel", done, true);
+    setTimeout(fn, 0);                         // click 이 먼저 끝나게
+  };
+  document.addEventListener("pointerup", done, true);
+  document.addEventListener("pointercancel", done, true);
+}
+
 export const E = { draft: null, vIdx: 0, tab: "base", pid: null, isNew: false, msg: "", workMode: "all" };
 
 /**
@@ -72,33 +96,22 @@ export function newDoc() {
   };
 }
 
-// 라벨 정리: 구분 끝 공백 제거, 컬러 라벨의 빈 값은 키째 지워서 공통 라벨을 쓰게 한다
-// 다른 컬러로 복사하는 배합: 배치번호·결과·기준을 비워 DB에서 원본과 같은 행으로 잡히지 않게
-function freshCopy(m, existing) {
-  const c = clone(m);
-  c.isReference = false; c.result = ""; c.date = todayLocal();
-  delete c._id; delete c.plateFrom;
-  // 배합 이름(batch)은 그대로 가져가되, 같은 컬러에 같은 도수·이름이 이미 있으면 -2, -3 …
-  const list = existing || [];
-  const same = (x, b) => (x.layer || "") === (c.layer || "") && (x.batch || "") === b;
-  if (c.batch && list.some((x) => same(x, c.batch))) {
-    const base = c.batch;
-    let n = 2;
-    while (list.some((x) => same(x, base + "-" + n))) n++;
-    c.batch = base + "-" + n;
-  }
-  return c;
-}
+/* 배합 칸 안내 — 배치 이름 칸의 경고와 표 위 요약 (규칙은 mix-rules.js 의 mixIssues) */
+const DUP_TIP = "같은 도수·배치·동판이 이 컬러에 또 있어요 — DB에는 한 줄만 들어갑니다. 배치 이름을 다르게 하세요";
+const NOBATCH_TIP = "배치 이름이 없으면 DB로 보낼 때 건너뜁니다";
+/** 첨가제 칸에 보일 값 — g 로 적었으면 그 값, 잉크 대비 % 로 적었으면 '30%'.
+ *  저장된 값을 흐린 안내 글씨(placeholder)가 아니라 값으로 보여 준다 — 예전에는 % 값이 안내 글씨처럼 보여 비어 있는 줄 알았다 */
+const mixAddVal = (m, k) => (m[k + "G"] != null ? String(m[k + "G"]) : m[k + "Pct"] != null ? m[k + "Pct"] + "%" : "");
+const mixInkVal = (m, k) => (m.inks && m.inks[k] != null ? String(m.inks[k]) : "");
 
-function tidyLabels(d) {
-  const trimType = (lb) => { if (lb && typeof lb.type === "string") lb.type = lb.type.trim(); };
-  trimType(d.label);
-  (d.variations || []).forEach((vv) => {
-    if (!vv.label || typeof vv.label !== "object") { delete vv.label; return; }
-    trimType(vv.label);
-    Object.keys(vv.label).forEach((k) => { if (vv.label[k] == null || String(vv.label[k]).trim() === "") delete vv.label[k]; });
-    if (!Object.keys(vv.label).length) delete vv.label;
-  });
+function batchTip(iss, m) {
+  if (iss.includes("dup")) return DUP_TIP;
+  if (iss.includes("batch")) return NOBATCH_TIP;
+  return m && m.date ? `만든 날 ${m.date}` : "";
+}
+function issueText(nNoBatch, nDup) {
+  const parts = [nNoBatch ? `배치 이름 없는 줄 ${nNoBatch}` : "", nDup ? `도수·배치·동판이 겹치는 줄 ${nDup}` : ""].filter(Boolean);
+  return parts.length ? `⚠ ${parts.join(" · ")} — DB로 보낼 때 건너뜁니다. 노란 칸을 고쳐 주세요` : "";
 }
 
 function fieldRow(label, key, opts) {
@@ -269,12 +282,14 @@ function workRows() {
 /** 패턴 코드에서 읽은 개발 정보 (M-60213-F2 → 메테리얼 · 2026-02-13 · 분류 F) */
 function devNote(d) {
   const c = parsePatternCode((d.pattern || {}).code);
-  if (!c) return `<div class="field-note">패턴 코드가 G/M-숫자5자리-분류 규칙(예: M-60213-F2)이 아니면 아래 '개발 년월'을 적어 주세요 — 개발 실적 보고서에 씁니다.</div>`;
+  if (!c) return `<div class="field-note">패턴 코드가 G/M-숫자5자리-분류 규칙(예: M-60213-F2)이 아니면 아래 '개발 시점'을 적어 주세요 — 개발 실적 보고서에 씁니다.</div>`;
   return `<div class="field-note dev-note">코드에서 읽음: <b>${KIND_LABEL[c.kind]}</b> · ${c.year}-${String(c.month).padStart(2, "0")}-${String(c.day).padStart(2, "0")} 개발${c.cat ? ` · 분류 ${esc(c.cat)}${c.seq ? c.seq : ""}` : ""}</div>`;
 }
 
 export function renderDrawer() {
   const d = E.draft;
+  // 배합 표는 열이 많다(도수·배치·잉크·첨가제·잉크 합·LAB·결과·기준·변경 메모) — 화면이 넓으면 서랍을 넓혀 가로 스크롤 없이
+  $("#drawer").classList.toggle("wide", E.tab === "mixes");
   renderVars();
   let body = "";
   if (E.tab === "base") {
@@ -288,7 +303,7 @@ export function renderDrawer() {
         </div>
         <div class="field-note" id="client-note" hidden>기존에 없는 고객사입니다 — 그대로 저장하면 새 값이 됩니다.</div>
         ${fieldRow('패턴 코드 <b class="req" title="필수">*</b>', "pattern.code", { ph: "WB7", mono: true })}
-        ${fieldRow("영문명", "pattern.name", { ph: "Wood" })}
+        ${fieldRow("패턴명(영문)", "pattern.name", { ph: "Wood — 라벨의 Pattern Name" })}
         ${fieldRow("한글명", "pattern.nameKo", { ph: "우드" })}
         ${fieldRow("태그", "pattern.tags", { ph: "우드, 엠보, 도어" })}
         <div class="sec-label">개발 실적</div>
@@ -297,7 +312,7 @@ export function renderDrawer() {
           <input data-k="pattern.developer" list="dev-list" value="${esc((d.pattern || {}).developer || "")}" placeholder="담당자 이름" autocomplete="off">
           <datalist id="dev-list">${valueCounts(App.patterns, (pp) => (pp.pattern || {}).developer).map((x) => `<option value="${esc(x.val)}">`).join("")}</datalist>
         </div>
-        ${parsePatternCode((d.pattern || {}).code) ? "" : fieldRow("개발 년월", "pattern.devDate", { ph: "2025-02 (코드 규칙에 안 맞을 때만)" })}
+        ${parsePatternCode((d.pattern || {}).code) ? "" : fieldRow("개발 시점", "pattern.devDate", { ph: "2025-02 (코드 규칙에 안 맞을 때만)" })}
         <div class="sec-label">라벨</div>
         ${fieldRow("품목", "label.item", { ph: "Design Sample" })}
         ${fieldRow("구분", "label.type", { ph: "Padprint Layer 1" })}
@@ -324,7 +339,9 @@ export function renderDrawer() {
         <div class="sec-label">선택된 베리에이션 (${esc(v.id)})</div>
         ${fieldRow("컬러명", "variations." + E.vIdx + ".colorName", { ph: "다크 브라운" })}
         ${fieldRow("컬러코드", "variations." + E.vIdx + ".colorCode", { ph: "K-1116S", mono: true })}
-        ${fieldRow("상태", "variations." + E.vIdx + ".status", { ph: "가승인" })}
+        <div class="field-row"><label>상태</label>
+          <input data-k="variations.${E.vIdx}.status" list="status-list" value="${esc(v.status || "")}" placeholder="고르거나 적기 — 가승인" autocomplete="off">
+          <datalist id="status-list">${statusChoices(App.patterns).map((x) => `<option value="${esc(x)}">`).join("")}</datalist></div>
         ${fieldRow("추가 제안차종(이 컬러만)", "variations." + E.vIdx + ".vehicles", { ph: "이 컬러만 따로 제안한 차종 (쉼표로)" })}
         <div class="field-row is-locked"><label>작업일</label><input value="${esc(String(v.date || "").slice(0, 10))}" disabled></div>
         <div class="field-note"><button type="button" class="link-btn" id="goto-work-date">작업일은 「작업」에서 수정 →</button></div>
@@ -350,25 +367,42 @@ export function renderDrawer() {
   if (E.tab === "mixes") {
     const v = d.variations[E.vIdx];
     const linkedVar = v.sameAs ? (d.variations || []).find((x) => x.id === v.sameAs) : null;
-    const layerNum = (l) => { const m = /(\d+)/.exec(String(l || "")); return m ? Number(m[1]) : 0; };
     // 화면용 순서만 따로 만든다 (데이터를 정렬하면 열기만 해도 '변경 있음'이 된다). data-mi는 원래 인덱스
-    const order = (v.mixes || []).map((_, i) => i)
-      .sort((a, b) => layerNum(v.mixes[a].layer) - layerNum(v.mixes[b].layer) || a - b);
+    const order = mixOrder(v.mixes);
     const usedInk = Array.from(new Set((v.mixes || []).flatMap((m) => Object.keys(m.inks || {}))));
     const inkCols = inkOrder(Array.from(new Set([...usedInk, ...(v._inkCols || [])])));
     const pool = inkPool();
     const showMatting = v._showMatting != null ? v._showMatting
       : (v.mixes || []).some((m) => m.mattingPct != null || m.mattingG != null);
-    const head = `<tr><th></th><th>도수</th><th title="이 배합이 DB에 들어가는 동판 · 패턴 코드 (위 도수별 칸에서 정함)">동판·패턴</th><th>배합</th>${inkCols.map((c) => `<th>${inkLabel(c)}</th>`).join("")}${showMatting ? "<th>소광</th>" : ""}<th>신나</th><th>경화</th><th>실측 LAB</th><th>예상색</th><th>결과</th><th>기준</th><th></th></tr>`;
-    const rows = order.map((mi) => [v.mixes[mi], mi]).map(([m, mi]) => `<tr data-mi="${mi}">
-        <td><input type="checkbox" data-pick="${mi}" style="accent-color:#141517"></td>
-        <td><input data-mf="layer" value="${esc(m.layer || "")}" style="width:44px"></td>
+    const ncols = 14 + inkCols.length + (showMatting ? 1 : 0);
+    const issues = mixIssues(v.mixes);
+    const layerNames = Array.from(new Set((v.mixes || []).map((m) => m.layer).filter(Boolean)));
+    const nextLayer = Math.max(0, ...layerNames.map(layerNo)) + 1 + "도";
+    const addCell = (m, k, label) => `<td><input data-mf="${k}G" inputmode="decimal" value="${esc(mixAddVal(m, k))}" style="width:44px" aria-label="${label} (g 또는 %)" title="${label} — g 또는 잉크 대비 %(예: 30%)"></td>`;
+    const head = `<tr><th><span class="sr-only">고르기</span></th><th>도수</th><th title="이 배합이 DB에 들어가는 동판 · 패턴 코드 (위 도수별 칸에서 정함)">동판·패턴</th><th>배치</th>${inkCols.map((c) => `<th>${inkLabel(c)}</th>`).join("")}${showMatting ? "<th>소광</th>" : ""}<th>신나</th><th>경화</th><th title="잉크만 더한 g">잉크 합</th><th>실측 LAB</th><th>예상색</th><th>결과</th><th>기준</th><th>변경 메모</th><th></th></tr>`;
+    let prevLayer = null;
+    const rows = order.map((mi) => {
+      const m = v.mixes[mi];
+      const lay = m.layer || "";
+      let lhead = "";
+      if (lay !== prevLayer) {
+        prevLayer = lay;
+        const n = (v.mixes || []).filter((x) => (x.layer || "") === lay).length;
+        lhead = `<tr class="mix-lhead"><td colspan="${ncols}"><b>${esc(lay || "도수 없음")}</b><span>배치 ${n}개</span>
+          <button type="button" class="mini-btn" data-nextbatch="${esc(lay)}" title="이 도수의 마지막 배치를 복사해 다음 번호로 — 잉크·첨가제는 그대로, 결과·실측 LAB·기준은 비웁니다">+ 다음 배치</button>
+          <button type="button" class="mini-btn" data-blankbatch="${esc(lay)}" title="이 도수에 빈 배치 한 줄 (이름만 다음 번호)">+ 빈 배치</button></td></tr>`;
+      }
+      const iss = issues[mi] || [];
+      return lhead + `<tr data-mi="${mi}">
+        <td><input type="checkbox" data-pick="${mi}" aria-label="${esc(lay)} ${esc(m.batch || "")} 고르기" style="accent-color:#141517"></td>
+        <td><input data-mf="layer" list="mix-layers" value="${esc(lay)}" style="width:44px" aria-label="도수" title="숫자만 적으면 '도'를 붙입니다 (2 → 2도)"></td>
         <td class="mix-set${m.plate ? "" : " empty"}" title="DB 키: ${esc(layerCodeOf(d, v, m.layer))} · ${esc(m.layer || "")} · ${esc(m.plate || "동판 없음")}">${m.plate ? esc(m.plate) : "동판 없음"}<i>${esc(layerCodeOf(d, v, m.layer))}</i></td>
-        <td><input data-mf="batch" value="${esc(m.batch || "")}" style="width:72px"></td>
-        ${inkCols.map((c) => `<td><input data-mf="ink:${esc(c)}" value="${m.inks && m.inks[c] != null ? esc(m.inks[c]) : ""}" style="width:34px"></td>`).join("")}
-        ${showMatting ? `<td><input data-mf="mattingG" value="${m.mattingG != null ? esc(m.mattingG) : ""}" placeholder="${m.mattingG == null && m.mattingPct != null ? esc(m.mattingPct) + "%" : ""}" style="width:36px"></td>` : ""}
-        <td><input data-mf="thinnerG" value="${m.thinnerG != null ? esc(m.thinnerG) : ""}" placeholder="${m.thinnerG == null && m.thinnerPct != null ? esc(m.thinnerPct) + "%" : ""}" style="width:36px"></td>
-        <td><input data-mf="hardenerG" value="${m.hardenerG != null ? esc(m.hardenerG) : ""}" placeholder="${m.hardenerG == null && m.hardenerPct != null ? esc(m.hardenerPct) + "%" : ""}" style="width:36px"></td>
+        <td><input data-mf="batch" class="${iss.length ? "warn" : ""}" value="${esc(m.batch || "")}" placeholder="배치 필요" title="${esc(batchTip(iss, m))}" style="width:72px" aria-label="배치"></td>
+        ${inkCols.map((c) => `<td><input data-mf="ink:${esc(c)}" inputmode="decimal" value="${m.inks && m.inks[c] != null ? esc(m.inks[c]) : ""}" style="width:40px" aria-label="${esc(c)} g"></td>`).join("")}
+        ${showMatting ? addCell(m, "matting", "소광") : ""}
+        ${addCell(m, "thinner", "신나")}
+        ${addCell(m, "hardener", "경화")}
+        <td class="mix-sum" data-sum="${mi}">${inkSum(m) || ""}</td>
         <td class="lab-cell">${(() => {
         const sce = m.labSce, sci = m.labSci;
         if (!sce && !sci) return `<button class="lab-btn empty" data-lab="${mi}" title="LAB 값 입력">+ LAB</button>`;
@@ -376,23 +410,26 @@ export function renderDrawer() {
         return `<button class="lab-btn" data-lab="${mi}" title="클릭해서 수정">${line("SCE", sce)}${line("SCI", sci)}</button>`;
       })()}</td>
         <td><button class="mini-btn" type="button" data-recipe-preview="${mi}">예상색</button></td>
-        <td><select data-mf="result" style="width:74px">${Object.keys(RESULT_LABEL).map((k) => `<option value="${k}"${k === (m.result || "") ? " selected" : ""}>${RESULT_LABEL[k]}</option>`).join("")}</select></td>
-        <td><input type="checkbox" data-mf="isReference" ${m.isReference ? "checked" : ""}></td>
+        <td><select data-mf="result" style="width:74px" aria-label="결과">${Object.keys(RESULT_LABEL).map((k) => `<option value="${k}"${k === (m.result || "") ? " selected" : ""}>${RESULT_LABEL[k]}</option>`).join("")}</select></td>
+        <td><input type="checkbox" data-mf="isReference" aria-label="기준 배합" ${m.isReference ? "checked" : ""}></td>
+        <td><input data-mf="change" class="mix-change" value="${esc(m.change || "")}" placeholder="${esc(m.note || "무엇을 바꿨나")}" aria-label="변경 메모" title="이 배치에서 무엇을 바꿨나 — 상세 배합표·배치 비교에 보이고, DB에 새로 넣을 때 함께 갑니다"></td>
         <td class="act"><button class="mini-btn danger" data-delmix="${mi}" title="배합 삭제" aria-label="배합 삭제">✕</button></td></tr>` +
-      (E.labOpen === mi ? `<tr class="lab-edit"><td colspan="${11 + inkCols.length + (showMatting ? 1 : 0)}">
+      (E.labOpen === mi ? `<tr class="lab-edit"><td colspan="${ncols}">
           <div class="lab-grid">
             ${["sce", "sci"].map((k) => {
             const lab = m["lab" + k[0].toUpperCase() + k.slice(1)] || {};
             return `<div class="lab-block">
                 <span class="lab-k">${k.toUpperCase()}</span>
                 <i class="labsw big" data-labsw="${mi}-${k}" style="background:${labToCss(lab) || "#eee"}"></i>
-                <label>L<input data-labf="${mi}:${k}.L" value="${lab.L != null ? esc(lab.L) : ""}" inputmode="decimal"></label>
-                <label>a<input data-labf="${mi}:${k}.a" value="${lab.a != null ? esc(lab.a) : ""}" inputmode="decimal"></label>
-                <label>b<input data-labf="${mi}:${k}.b" value="${lab.b != null ? esc(lab.b) : ""}" inputmode="decimal"></label>
+                <label>L<input data-labf="${mi}:${k}.L" value="${lab.L != null ? esc(lab.L) : ""}" inputmode="decimal" aria-label="${k.toUpperCase()} L" title="0~100"></label>
+                <label>a<input data-labf="${mi}:${k}.a" value="${lab.a != null ? esc(lab.a) : ""}" aria-label="${k.toUpperCase()} a" title="−150~150 (음수는 앞에 -)"></label>
+                <label>b<input data-labf="${mi}:${k}.b" value="${lab.b != null ? esc(lab.b) : ""}" aria-label="${k.toUpperCase()} b" title="−150~150 (음수는 앞에 -)"></label>
               </div>`;
           }).join("")}
             <button class="mini-btn" data-labclear="${mi}">LAB 지우기</button>
-          </div></td></tr>` : "")).join("");
+          </div></td></tr>` : "");
+    }).join("");
+    const nNoBatch = issues.filter((x) => x.includes("batch")).length, nDup = issues.filter((x) => x.includes("dup")).length;
     body = `<div class="rdp-bar">
           <button class="mini-btn" id="rdpdiff">DB와 비교</button>
           <button class="mini-btn" id="rdpsync">DB에서 가져오기</button>
@@ -404,7 +441,7 @@ export function renderDrawer() {
         <div class="layer-plates">
           <span class="lp-head">패턴 <b>${esc(d.pattern.code)}</b> · 도수별 동판</span>
           ${Array.from(new Set((v.mixes || []).map((m) => m.layer).filter(Boolean)))
-          .sort((a, b) => (parseInt(String(a), 10) || 0) - (parseInt(String(b), 10) || 0))
+          .sort((a, b) => layerNo(a) - layerNo(b) || String(a).localeCompare(String(b)))
           .map((l) => {
           const plate = layerPlate(v, l);
           const list = plate ? platePatterns(plate) : [];
@@ -428,11 +465,11 @@ export function renderDrawer() {
           <button type="button" class="mini-btn" id="reload-inks">잉크 목록 새로고침</button> ${esc(App.inkCatalogError)}
           배합은 <b>도수별 동판 · 패턴 코드</b>에 속해서 DB에도 그 패턴 코드로 들어갑니다.</div>
         <button type="button" class="mini-btn" id="normalize-ink-names">이 컬러의 별칭 정리·중량 합산</button>
+        <div class="mix-issues" id="mix-issues" role="status"${nNoBatch || nDup ? "" : " hidden"}>${issueText(nNoBatch, nDup)}</div>
         <div class="tbl-wrap" style="margin:8px -6px"><table class="mix-edit">${head}${rows}</table></div>
+        <datalist id="mix-layers">${[...layerNames, nextLayer].map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
         <div style="display:flex;gap:6px;margin-top:12px">
-          <button class="mini-btn" id="add-mix">+ 배합 추가</button>
-          <button class="mini-btn" id="dup-mix">마지막 배합 복제</button>
-          <button class="mini-btn" id="add-layer">+ 도수 추가</button>
+          <button class="mini-btn" id="add-layer" title="다음 도수(${esc(nextLayer)})를 만들고 첫 배치 한 줄을 넣습니다">${(v.mixes || []).length ? `+ 도수 추가 (${esc(nextLayer)})` : "+ 첫 배합 (1도)"}</button>
         </div>
         ${d.variations.length > 1 ? `<div style="display:flex;gap:6px;margin-top:10px;align-items:center;flex-wrap:wrap">
           <span style="font-size:11px;color:#8d9198">체크한 배합을</span>
@@ -443,7 +480,8 @@ export function renderDrawer() {
           <button class="mini-btn" id="move-mix">이동</button>
           <button class="mini-btn" id="copy-mix">복제</button>
         </div>` : ""}
-        <p style="font-size:11px;color:#8d9198;margin-top:14px">모든 값은 <b>g 단위</b>로 입력합니다(잉크·소광·신나·경화). 결과는 합격/조정/NG/예정 중 선택.</p>`;
+        <p class="mix-foot">잉크는 <b>g</b>, 소광·신나·경화는 <b>g</b> 또는 잉크 대비 <b>%</b>(예: 30%)로 적습니다. 1,5 처럼 쉼표 소수도 됩니다.
+          <b>Enter</b>·<b>↓</b> 아래 줄 같은 칸 · <b>↑</b> 위 줄. 결과는 합격/조정/NG/예정 중 선택.</p>`;
     if (linkedVar) {
       body = `<div class="sameas-bar"><b>${esc(vName(linkedVar))}</b> 컬러와 <b>같은 배합</b>으로 지정되어 있습니다.
             <span class="muted">DB에는 ${esc(vName(linkedVar))} 한 벌만 들어갑니다.</span>
@@ -609,7 +647,7 @@ export function renderDrawer() {
       const nv = {
         id: nextVarId(d), colorName: "", colorCode: "", coating: [], status: "",
         date: todayLocal(), images: [], note: "",
-        mixes: (src.mixes || []).map(freshCopy),
+        mixes: (src.mixes || []).map((m) => copyMixTo(m, [], todayLocal())),
         layerPlates: clone(src.layerPlates || {}),
         layerPatterns: clone(src.layerPatterns || {}),
       };
@@ -623,8 +661,12 @@ export function renderDrawer() {
       src.id = nextVarId(d);
       src.images = [];
       src.colorName = (src.colorName || "기본") + " 복사";
-      src.mixes = (src.mixes || []).map(freshCopy);
+      src.mixes = (src.mixes || []).map((m) => copyMixTo(m, [], todayLocal()));
+      // 새 샘플이다 — 원래 컬러의 평가(별점·깃발)·승인 상태·Rev 는 따라오지 않는다(상세의 시편 복제와 같은 규칙)
+      src.date = todayLocal(); src.status = "";
+      delete src.rating; delete src.flag; delete src.rev;
       d.variations.push(src); E.vIdx = d.variations.length - 1; renderDrawer();
+      toast("컬러를 복제했어요 — 컬러명·컬러코드를 고쳐 주세요 (사진·상태·별점은 비움)");
     };
     $("#del-var").onclick = async () => {
       if (d.variations.length <= 1) return;
@@ -692,40 +734,138 @@ export function renderDrawer() {
         td.title = `DB 키: ${code} · ${m.layer || ""} · ${m.plate || "동판 없음"}`;
       });
     }
+    // 배치 칸의 경고(이름 없음 · 도수·배치·동판 중복)와 표 위 요약 — 다시 그리지 않고 칸만 고친다(입력 중 초점 유지)
+    const markIssues = () => {
+      const iss = mixIssues(v.mixes);
+      $$("table.mix-edit tr[data-mi]").forEach((tr) => {
+        const mi = Number(tr.dataset.mi);
+        const b = tr.querySelector('[data-mf="batch"]');
+        if (!b || !v.mixes[mi]) return;
+        b.classList.toggle("warn", (iss[mi] || []).length > 0);
+        b.title = batchTip(iss[mi] || [], v.mixes[mi]);
+      });
+      const box = $("#mix-issues");
+      if (box) {
+        const t = issueText(iss.filter((x) => x.includes("batch")).length, iss.filter((x) => x.includes("dup")).length);
+        box.textContent = t; box.hidden = !t;
+      }
+    };
+    // 숫자 칸이 틀렸으면 칸만 빨갛게 — 저장된 값은 그대로 둔다(예전에는 '1,5' 같은 값을 조용히 지웠다)
+    const markBad = (el, why) => {
+      if (el.dataset.tip == null) el.dataset.tip = el.title || "";
+      el.classList.toggle("bad", !!why);
+      el.title = why || el.dataset.tip;
+      if (why) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
+    };
+    const isAdd = (f) => /^(matting|thinner|hardener)G$/.test(f);
+    // 쓰는 중인 숫자(끝이 쉼표·점, 부호만) — 칸을 떠날 때 판단한다
+    const typing = (t) => /^[+-]?$|[.,]$/.test(String(t).trim()) && String(t).trim() !== "";
+    // 다시 그려도 입력하던 칸에 초점을 돌려준다(도수를 바꾸면 줄이 다른 묶음으로 옮겨 가 표를 다시 그린다)
+    const rerenderKeepFocus = () => afterPointer(() => {
+      if (E.tab !== "mixes" || !$("#drawer").classList.contains("on")) return;
+      const ae = document.activeElement;
+      const tr = ae && ae.closest ? ae.closest("table.mix-edit tr[data-mi]") : null;
+      const sel = tr && ae.dataset.mf ? `table.mix-edit tr[data-mi="${tr.dataset.mi}"] [data-mf="${CSS.escape(ae.dataset.mf)}"]`
+        : ae && ae.id && $("#drawer-body").contains(ae) ? "#" + CSS.escape(ae.id) : "";
+      let range = null;
+      try { if (sel && typeof ae.selectionStart === "number") range = [ae.selectionStart, ae.selectionEnd]; } catch (e) { /* 선택 없는 칸 */ }
+      renderDrawer();
+      const el = sel && document.querySelector(sel);
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      try { if (range) el.setSelectionRange(range[0], range[1]); } catch (e) { /* 선택 없는 칸 */ }
+    });
+    // 새 줄을 넣은 뒤 그 줄의 첫 잉크 칸(없으면 배치 칸)으로 — 바로 숫자를 칠 수 있게
+    const focusRow = (mi) => {
+      const tr = document.querySelector(`table.mix-edit tr[data-mi="${mi}"]`);
+      const el = tr && (tr.querySelector('[data-mf^="ink:"]') || tr.querySelector('[data-mf="batch"]'));
+      if (!el) return;
+      tr.scrollIntoView({ block: "nearest" });
+      el.focus({ preventScroll: true });
+      if (el.select) el.select();
+    };
+    // 엑셀처럼: Enter·↓ = 아래 줄 같은 칸, Shift+Enter·↑ = 위 줄. 한글 조합 중에는 건드리지 않는다.
+    //   도수 칸은 목록(datalist)을 ↑↓·Enter 로 고르므로 제외
+    const moveInTable = (e, el) => {
+      if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || el.list) return;
+      const dir = e.key === "ArrowDown" || (e.key === "Enter" && !e.shiftKey) ? 1 : e.key === "ArrowUp" || (e.key === "Enter" && e.shiftKey) ? -1 : 0;
+      if (!dir) return;
+      e.preventDefault();
+      const trs = $$("table.mix-edit tr[data-mi]");
+      const to = trs[trs.indexOf(el.closest("tr")) + dir];
+      if (!to) return;
+      const key = [to.dataset.mi, el.dataset.mf];
+      el.blur();                                    // 이 칸의 change(값 확정)가 먼저 돈다
+      const next = document.querySelector(`table.mix-edit tr[data-mi="${key[0]}"] [data-mf="${CSS.escape(key[1])}"]`);
+      if (next) { next.focus(); if (next.select) next.select(); }
+    };
     $$("[data-mi] input[data-mf], [data-mi] select[data-mf]").forEach((el) => {
-      const h = el.oninput || el.onchange;
+      const rowOf = () => v.mixes[Number(el.closest("[data-mi]").dataset.mi)];
       const handler = () => {
         const mi = Number(el.closest("[data-mi]").dataset.mi);
         const f = el.dataset.mf;
         const m = v.mixes[mi];
+        if (!m) return;
+        if ((f.startsWith("ink:") || isAdd(f)) && typing(el.value)) return;   // 아직 쓰는 중
         if (f.startsWith("ink:")) {
+          const r = parseAmount(el.value);
+          markBad(el, r.bad);
+          if (r.bad) return;
           m.inks = m.inks || {};
           const k = f.slice(4);
-          const num = parseFloat(el.value);
-          if (el.value === "" || isNaN(num)) delete m.inks[k]; else m.inks[k] = num;
+          if (r.empty) delete m.inks[k]; else m.inks[k] = r.value;
+          const sum = document.querySelector(`[data-sum="${mi}"]`);
+          if (sum) sum.textContent = inkSum(m) || "";
         } else if (f === "isReference") {
           m.isReference = el.checked;
           if (el.checked) v.mixes.forEach((x) => { if (x !== m && x.layer === m.layer) x.isReference = false; });
+          // 같은 도수의 다른 '기준' 체크도 바로 끈다(다시 그리기 전까지 두 개가 켜져 보이지 않게)
+          $$('table.mix-edit tr[data-mi] input[data-mf="isReference"]').forEach((cb) => {
+            const x = v.mixes[Number(cb.closest("[data-mi]").dataset.mi)];
+            cb.checked = !!(x && x.isReference);
+          });
+        } else if (isAdd(f)) {
+          // g 또는 잉크 대비 % — 하나만 남긴다(둘 다 있으면 어느 쪽이 맞는지 알 수 없다)
+          const r = parseAmount(el.value, true);
+          markBad(el, r.bad);
+          if (r.bad) return;
+          const k = f.slice(0, -1);
+          if (r.empty) { m[k + "G"] = null; delete m[k + "Pct"]; }
+          else if (r.pct) { m[k + "Pct"] = r.value; delete m[k + "G"]; }
+          else { m[k + "G"] = r.value; delete m[k + "Pct"]; }
+        } else {
+          m[f] = el.value;
+          if (f === "batch") markIssues();
         }
-        else if (["mattingPct", "thinnerPct", "hardenerPct", "mattingG", "thinnerG", "hardenerG"].includes(f)) {
-          const num = parseFloat(el.value); m[f] = isNaN(num) ? null : num;
-          const pair = { mattingPct: "mattingG", thinnerPct: "thinnerG", hardenerPct: "hardenerG",
-                         mattingG: "mattingPct", thinnerG: "thinnerPct", hardenerG: "hardenerPct" }[f];
-          if (pair) delete m[pair];
-        } else m[f] = el.value;
       };
       el.oninput = handler;
       el.onchange = () => {
         handler();
-        if (el.dataset.mf === "layer") {
+        const f = el.dataset.mf;
+        const m = rowOf();
+        if (!m) return;
+        if (f.startsWith("ink:") || isAdd(f)) {
+          const r = parseAmount(el.value, isAdd(f));
+          if (r.bad) {
+            // 틀린 값으로 칸을 떠나면 저장된 값으로 되돌리고 알린다(빨간 칸이 남아 저장된 값과 화면이 어긋나지 않게)
+            toast(`${el.getAttribute("aria-label") || "값"}: ${r.bad} — 원래 값으로 되돌렸어요`, 2600);
+          }
+          markBad(el, "");
+          // 화면 = 저장값 (1,5 → 1.5 · 12g → 12 · 30 % → 30%)
+          el.value = f.startsWith("ink:") ? mixInkVal(m, f.slice(4)) : mixAddVal(m, f.slice(0, -1));
+        }
+        if (f === "batch") { m.batch = el.value.trim(); el.value = m.batch; markIssues(); }
+        if (f === "change") m.change = el.value.trim();
+        if (f === "layer") {
+          m.layer = normLayer(el.value);       // 2 → 2도 (같은 도수가 '2'와 '2도'로 갈라지지 않게)
           // 도수를 옮기면 그 도수의 동판을 따라간다 (동판·패턴 세트)
-          const m = v.mixes[Number(el.closest("[data-mi]").dataset.mi)];
           const lp = (v.layerPlates || {})[m.layer]
             || ((v.mixes || []).find((x) => x !== m && x.layer === m.layer && x.plate) || {}).plate;
           if (lp) m.plate = lp;
-          renderDrawer();
+          rerenderKeepFocus();
         }
       };
+      if (el.tagName === "INPUT" && el.type !== "checkbox") el.onkeydown = (e) => moveInTable(e, el);
     });
     async function loadDbPlate(el) {
       const plate = el.dataset.dbplate;
@@ -762,25 +902,31 @@ export function renderDrawer() {
       renderDrawer();
     }));
     $$("[data-labf]").forEach((el) => {
+      const [miStr, rest] = el.dataset.labf.split(":");
+      const mi = Number(miStr), [mode, comp] = rest.split(".");
+      const key = mode === "sce" ? "labSce" : "labSci";
       const h = () => {
-        const raw = el.dataset.labf.split(":");
-        const mi = Number(raw[0]);
-        const mode = raw[1].split(".")[0];
-        const comp = raw[1].split(".")[1];
         const m = v.mixes[mi];
-        const key = mode === "sce" ? "labSce" : "labSci";
-        const val = el.value.trim();
-        if (val === "") { if (m[key]) delete m[key][comp]; }
-        else {
-          const n = parseFloat(val);
-          if (isNaN(n)) { if (m[key]) delete m[key][comp]; }
-          else { (m[key] = m[key] || {})[comp] = n; }
-        }
+        if (!m || typing(el.value)) return;
+        const r = parseLab(el.value, comp);
+        markBad(el, r.bad);
+        if (r.bad) return;
+        if (r.empty) { if (m[key]) delete m[key][comp]; }
+        else (m[key] = m[key] || {})[comp] = r.value;
         if (m[key] && Object.keys(m[key]).length === 0) delete m[key];
         const sw = document.querySelector(`[data-labsw="${mi}-${mode}"]`);
         if (sw) sw.style.background = labToCss(m[key]) || "#eee";
       };
-      el.oninput = h; el.onchange = h;
+      el.oninput = h;
+      el.onchange = () => {
+        h();
+        const m = v.mixes[mi];
+        if (!m) return;
+        const r = parseLab(el.value, comp);
+        if (r.bad) toast(`${mode.toUpperCase()} ${comp}: ${r.bad} — 원래 값으로 되돌렸어요`, 2600);
+        markBad(el, "");
+        el.value = m[key] && m[key][comp] != null ? String(m[key][comp]) : "";
+      };
     });
     $$("[data-labclear]").forEach((el) => (el.onclick = () => {
       const m = v.mixes[Number(el.dataset.labclear)];
@@ -812,7 +958,17 @@ export function renderDrawer() {
       if (!v._inkCols.includes(t)) v._inkCols.push(t);
       renderDrawer();
     };
-    $$("[data-delmix]").forEach((el) => (el.onclick = () => { v.mixes.splice(Number(el.dataset.delmix), 1); renderDrawer(); }));
+    $$("[data-delmix]").forEach((el) => (el.onclick = async () => {
+      const di = Number(el.dataset.delmix);
+      const m = v.mixes[di];
+      if (!m) return;
+      const filled = Object.keys(m.inks || {}).length || m.labSce || m.labSci || m.result || String(m.change || "").trim();
+      if (filled && !(await confirmDialog({ title: `${m.layer || ""} ${m.batch || "이름 없는"} 배치를 지울까요?`, body: "잉크·첨가제·결과·실측 LAB·변경 메모가 함께 지워집니다.", ok: "지우기", danger: true }))) return;
+      v.mixes.splice(di, 1);
+      // 열려 있던 LAB 입력 칸이 다른 줄 밑으로 옮겨 가지 않게
+      if (E.labOpen === di) E.labOpen = null; else if (E.labOpen != null && E.labOpen > di) E.labOpen--;
+      renderDrawer();
+    }));
     const pp = $("#pp-cancel");
     if (pp) pp.onclick = () => { E.push = null; renderDrawer(); };
     const renameDb = async (mode) => {
@@ -905,31 +1061,41 @@ export function renderDrawer() {
         toast(`DB에서 ${r.added}건 추가 · ${r.updated}건 갱신`);
       } catch (e) {
         toast("동기화 실패: " + e.message);
-        sy.disabled = false; sy.textContent = "RDP-DB에서 가져오기";
+        sy.disabled = false; sy.textContent = "DB에서 가져오기";
       }
     };
-    const addMixBtn = $("#add-mix");
-    if (addMixBtn) addMixBtn.onclick = () => {
-      const layer = "1도";
-      v.mixes.push({ layer, batch: "", plate: layerPlate(v, layer) || "", inks: {}, mattingG: null, thinnerG: null, hardenerG: null, result: "", isReference: false, note: "", change: "" });
+    // 도수 묶음 머리의 [+ 다음 배치] — 그 도수의 마지막 배치를 복사해 다음 번호로(색을 맞춰 가는 흐름: B1 → B2 → B3)
+    $$("[data-nextbatch]").forEach((b) => (b.onclick = () => {
+      const layer = b.dataset.nextbatch;
+      const c = nextBatch(v.mixes, layer, layerPlate(v, layer), todayLocal());
+      v.mixes.push(c);
       renderDrawer();
-    };
+      focusRow(v.mixes.length - 1);
+      toast(`${layer || "도수 없음"} ${c.batch} — 앞 배치를 복사했어요. 바꾼 값과 변경 메모를 적어 주세요`, 2600);
+    }));
+    $$("[data-blankbatch]").forEach((b) => (b.onclick = () => {
+      const layer = b.dataset.blankbatch;
+      const names = (v.mixes || []).filter((x) => (x.layer || "") === layer).map((x) => x.batch);
+      v.mixes.push(blankMix(layer, layerPlate(v, layer), names, todayLocal()));
+      renderDrawer();
+      focusRow(v.mixes.length - 1);
+    }));
     const al = $("#add-layer");
     if (al) al.onclick = () => {
-      const nums = Array.from(new Set((v.mixes || []).map((m) => {
-        const mm = /(\d+)/.exec(String(m.layer || ""));
-        return mm ? Number(mm[1]) : 0;
-      })));
-      const next = Math.max(0, ...nums) + 1;
+      const next = Math.max(0, ...(v.mixes || []).map((m) => layerNo(m.layer))) + 1;
       const layer = next + "도";
+      const plates = (d.work && d.work.plate) || [];
       v.layerPlates = v.layerPlates || {};
-      v.layerPlates[layer] = (d.work.plate || [])[0] || "";
-      v.mixes.push({ layer, batch: "", plate: v.layerPlates[layer], inks: {}, mattingPct: 2, thinnerPct: 30, hardenerPct: 20, result: "", isReference: false, note: "", change: "" });
+      // 동판을 도수 수만큼 적어 두었으면 그 순서대로(2도 → 두 번째 동판), 아니면 첫 동판 — 위 「도수별 동판」에서 바꿀 수 있다
+      if (!v.layerPlates[layer]) v.layerPlates[layer] = plates[next - 1] || plates[0] || "";
+      const m = blankMix(layer, v.layerPlates[layer], [], todayLocal());
+      delete m.mattingG; delete m.thinnerG; delete m.hardenerG;
+      Object.assign(m, { mattingPct: 2, thinnerPct: 30, hardenerPct: 20 });   // 흔히 쓰는 첨가 비율 — 칸에 '30%'처럼 보인다
+      v.mixes.push(m);
       renderDrawer();
-      toast(layer + " 추가 — 배합번호와 값을 입력하세요");
+      focusRow(v.mixes.length - 1);
+      toast(`${layer} 추가 — 동판 ${m.plate || "없음"} · 배치 ${m.batch}. 잉크 값을 적어 주세요 (첨가제는 흔한 비율로 채워 뒀어요)`, 3000);
     };
-    const dupMixBtn = $("#dup-mix");
-    if (dupMixBtn) dupMixBtn.onclick = () => { if (!v.mixes.length) return; const c = clone(v.mixes[v.mixes.length - 1]); c.batch = (c.batch || "") + "-C"; c.isReference = false; v.mixes.push(c); renderDrawer(); };
     const linkBtn = $("#link-same");
     if (linkBtn) linkBtn.onclick = async () => {
       const t = $("#same-target").value;
@@ -949,6 +1115,7 @@ export function renderDrawer() {
       const picks = $$("[data-pick]").filter((el) => el.checked).map((el) => Number(el.dataset.pick)).sort((a, b) => b - a);
       if (!picks.length) { toast("이동할 배합을 체크하세요"); return; }
       picks.forEach((mi) => { const m = v.mixes.splice(mi, 1)[0]; tv.mixes = tv.mixes || []; tv.mixes.push(m); });
+      E.labOpen = null;
       toast(picks.length + "건 이동");
       renderDrawer();
     };
@@ -960,7 +1127,8 @@ export function renderDrawer() {
       const picks = $$("[data-pick]").filter((el) => el.checked).map((el) => Number(el.dataset.pick));
       if (!picks.length) { toast("복제할 배합을 체크하세요"); return; }
       tv.mixes = tv.mixes || [];
-      picks.slice().sort((a, b) => a - b).forEach((mi) => tv.mixes.push(freshCopy(v.mixes[mi], tv.mixes)));
+      picks.slice().sort((a, b) => a - b).forEach((mi) => tv.mixes.push(copyMixTo(v.mixes[mi], tv.mixes, todayLocal())));
+      E.labOpen = null;
       toast(picks.length + "건 복제 → " + vName(tv) + " · 배치번호를 새로 입력하세요");
       renderDrawer();
     };
@@ -1009,7 +1177,7 @@ export function renderDrawer() {
   if (del) del.onclick = async () => {
     const okDel = await confirmDialog({
       title: "시편을 삭제할까요?",
-      body: `${d.code || E.draft.id} · 컬러 ${(E.draft.variations || []).length}개\nJSON·이미지·업로드 원본이 _trash로 이동합니다(되돌릴 수 있음).`,
+      body: `${[E.draft.project, (E.draft.pattern || {}).code].filter(Boolean).join(" ") || E.draft.id} · 컬러 ${(E.draft.variations || []).length}개\nJSON·이미지·업로드 원본이 _trash로 이동합니다(되돌릴 수 있음).`,
       ok: "삭제", danger: true,
     });
     if (!okDel) return;
@@ -1030,12 +1198,6 @@ const jsonShapeError = (x) => (!x || typeof x !== "object" || Array.isArray(x) ?
 export async function saveDraft() {
   if (!E.draft) return;
   let d = E.draft;
-  // 컬러별 작업정보 정리 — 빈 값·공통값과 같은 값은 지우고, 남는 게 없으면 키 자체를 지운다
-  (d.variations || []).forEach((v) => {
-    if (!v || !v.work) return;
-    const cleaned = cleanVarWork(v.work, d.work || {});
-    if (cleaned) v.work = cleaned; else delete v.work;
-  });
   try {
     if (E.tab === "json" && $("#jsonarea")) {
       let parsed;
@@ -1049,35 +1211,51 @@ export async function saveDraft() {
       d = E.draft = normalizeDoc(parsed);
       E.vIdx = Math.min(E.vIdx, d.variations.length - 1);
     }
+    // 연 때의 대표 제안차종·패턴 코드 — 이번에 고쳤는지 본다
+    let orig = {};
+    try { orig = JSON.parse(E.origJson || "{}") || {}; } catch (e) { orig = {}; }
+    const op = String(orig.project || ""), oc = String((orig.pattern || {}).code || "");
+    d.pattern = d.pattern || {};
+    // 이번에 고친 칸만 앞뒤 공백을 뗀다(고치지 않은 옛 값을 다듬으면 DB 키가 바뀐 것으로 잡힌다)
+    if (E.isNew || String(d.project || "") !== op) d.project = String(d.project || "").trim();
+    if (E.isNew || String(d.pattern.code || "") !== oc) d.pattern.code = String(d.pattern.code || "").trim();
     if (!d.pattern.code) { E.msg = "패턴 코드를 입력하세요"; E.tab = "base"; syncTabs(); renderDrawer(); return; }
-    if (!d.id) {
-      if (!d.project) { E.msg = "대표 제안차종을 입력하세요"; E.tab = "base"; syncTabs(); renderDrawer(); return; }
-      d.id = deriveId(d.project, d.pattern.code);
-      if (!d.id) { E.msg = "대표 제안차종·패턴 코드에 영문/숫자를 넣어주세요 (ID를 만들 수 없습니다)"; E.tab = "base"; syncTabs(); renderDrawer(); return; }
-      if (byId(d.id) && !(await confirmDialog({ title: "이미 있는 시편입니다", body: `'${d.id}' 시편을 덮어쓸까요?`, ok: "덮어쓰기", danger: true }))) {
-        d.id = ""; E.msg = "저장 취소 — 패턴 코드를 바꾸세요"; renderDrawer(); return;
-      }
+    // 개발 시점(코드 규칙에 안 맞는 패턴만 칸이 보인다) — 2025.2 · 202502 도 2025-02 로. 못 읽는 값은 저장 전에 알린다
+    if (!parsePatternCode(d.pattern.code) && String(d.pattern.devDate || "").trim()) {
+      const dm = normMonth(d.pattern.devDate);
+      if (!dm) { E.msg = "개발 시점은 2025-02 형식으로 적어 주세요"; E.tab = "base"; syncTabs(); renderDrawer(); return; }
+      d.pattern.devDate = dm;
     }
-    (d.variations || []).forEach((vv) => syncLayerPlates(vv));
+    if (E.isNew) {
+      if (!d.project) { E.msg = "대표 제안차종을 입력하세요"; E.tab = "base"; syncTabs(); renderDrawer(); return; }
+      // 새 시편의 ID 는 저장할 때마다 다시 만든다 — 한 번 실패한 뒤 코드를 고쳐도 옛 ID 로 다시 보내던 문제
+      const nid = deriveId(d.project, d.pattern.code);
+      if (!nid) { E.msg = "대표 제안차종·패턴 코드에 영문/숫자를 넣어주세요 (ID를 만들 수 없습니다)"; E.tab = "base"; syncTabs(); renderDrawer(); return; }
+      // 덮어쓰기는 서버가 막는다(새 시편 저장) — 묻지 않고 바로 알린다
+      if (byId(nid)) { d.id = ""; E.msg = `'${nid}' 시편이 이미 있습니다 — 대표 제안차종이나 패턴 코드를 바꿔 주세요`; E.tab = "base"; syncTabs(); renderDrawer(); return; }
+      d.id = nid;
+    }
     const prevId = d.id;
     let targetId = d.id;
     const derived = deriveId(d.project, d.pattern.code);
-    if (!E.isNew && d.id && derived && derived !== d.id) {
+    // ID(파일 이름)는 이번에 대표 제안차종·패턴 코드를 고쳤을 때만 따라 바꾼다.
+    //   ID 가 원래 달랐던 시편(옛 자료)은 아무것도 안 고쳐도 저장할 때마다 물었고, [취소]면 저장이 막혔다
+    const keyChanged = !E.isNew && (String(d.project || "") !== op || String(d.pattern.code || "") !== oc);
+    if (keyChanged && d.id && derived && derived !== d.id) {
+      if (byId(derived)) {
+        E.msg = `'${derived}' 시편이 이미 있어 이 대표 제안차종·패턴 코드로 바꿀 수 없습니다`; E.tab = "base"; syncTabs(); renderDrawer(); return;
+      }
       if (!(await confirmDialog({ title: "시편 ID를 바꿀까요?", body: `${d.id}  →  ${derived}\n(이미지·원본 폴더도 함께 옮겨집니다)`, ok: "바꾸기" }))) {
         E.msg = "저장 취소 — 대표 제안차종/패턴 코드를 되돌리세요"; renderDrawer(); return;
       }
       targetId = derived;
     }
-    // 실제로 인쇄되는 값(labOf: 컬러 라벨 우선) 기준으로 도수 숫자가 빠졌는지 본다
-    const warnType = (d.variations || []).some((vv) => /^Padprint Layer$/i.test(String(labOf(d, vv).type || "").trim()));
-    if (warnType && !(await confirmDialog({ title: "구분 표기를 확인해 주세요", body: "구분이 'Padprint Layer'로 끝나 있습니다 (도수 숫자 없음).\n그대로 저장할까요?", ok: "저장" }))) {
+    // 저장 전 정리(컬러별 작업값 · 도수 대표 동판 · 배합 순서 · 빈 라벨 덮어쓰기) — JSON 탭으로 고친 것에도
+    prepareDoc(d);
+    // 실제로 인쇄되는 값(컬러 라벨 우선) 기준으로 도수 숫자가 빠졌는지 본다
+    if (layerNoMissing(d) && !(await confirmDialog({ title: "구분 표기를 확인해 주세요", body: "구분이 'Padprint Layer'로 끝나 있습니다 (도수 숫자 없음).\n그대로 저장할까요?", ok: "저장" }))) {
       E.msg = "저장 취소 — 구분에 도수 숫자를 넣으세요"; renderDrawer(); return;
     }
-    tidyLabels(d);
-    const layerNo = (l) => { const m = /(\d+)/.exec(String(l || "")); return m ? Number(m[1]) : 0; };
-    (d.variations || []).forEach((vv) => {   // 저장할 때만 1도→2도 순으로 (원래 순서는 유지하는 안정 정렬)
-      if (Array.isArray(vv.mixes)) vv.mixes = vv.mixes.map((m, i) => [m, i]).sort((a, b) => layerNo(a[0].layer) - layerNo(b[0].layer) || a[1] - b[1]).map((x) => x[0]);
-    });
     E.labOpen = null;
     E.msg = "저장 중…"; renderDrawer();
     const payload = {};
@@ -1087,7 +1265,11 @@ export async function saveDraft() {
     const r = await apiPut(`/api/patterns/${encodeURIComponent(targetId)}`, payload, E.baseRev, E.isNew,
       targetId !== prevId ? prevId : "");
     d.id = targetId;
-    if (prevId && prevId !== d.id) App.patterns = App.patterns.filter((x) => x.id !== prevId);
+    if (prevId && prevId !== d.id) {
+      App.patterns = App.patterns.filter((x) => x.id !== prevId);
+      // 제안 바구니·코멘트·나란히 비교·선택·기준색이 옛 ID 를 들고 있으면 새 ID 로
+      remapPid(prevId, d.id);
+    }
     if (r.renamedFrom) d.renamedFrom = r.renamedFrom; else delete d.renamedFrom;
     const idx = App.patterns.findIndex((x) => x.id === d.id);
     const saved = markSaved(clone(d), r); saved._mtime = Date.now();
@@ -1129,14 +1311,6 @@ export async function saveDraft() {
     E.draft = clone(saved);
     E.origJson = JSON.stringify(saved);
     if (prevId && prevId !== d.id) {
-      App.cart.forEach((c) => { if (c.pid === prevId) c.pid = d.id; });
-      if (App.prop.comments) {
-        Object.keys(App.prop.comments).forEach((k) => {
-          const [pid, vid] = k.split("::");
-          if (pid === prevId) { App.prop.comments[d.id + "::" + vid] = App.prop.comments[k]; delete App.prop.comments[k]; }
-        });
-      }
-      saveLS();
       if (String(location.hash).includes("/p/")) {
         location.hash = `#/p/${encodeURIComponent(d.id)}/${encodeURIComponent((d.variations[0] || {}).id || "v01")}`;
       }

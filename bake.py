@@ -239,7 +239,7 @@ def build_html(docs, img, *, audience="internal", brand="RDP", company="", baked
   <div class="sub">{_e(baked_at)} 기준 사본 · 시편 {len(docs)}개 · 컬러 {ncol}개{(' · ' + _e(scope_note)) if scope_note else ''}{(' · ' + _e(company)) if company else ''} — 고치려면 아카이브 앱에서</div>
   <div class="tools">
     <input id="q" type="search" placeholder="코드 · 이름 · 컬러 · 고객 · 태그 · 상태">
-    <select id="pj"><option value="">모든 프로젝트</option>{''.join(f'<option>{_e(x)}</option>' for x in projects)}</select>
+    <select id="pj"><option value="">모든 차종</option>{''.join(f'<option>{_e(x)}</option>' for x in projects)}</select>
     {'<select id="st"><option value="">모든 상태</option>' + ''.join(f'<option>{_e(x)}</option>' for x in statuses) + '</select>' if statuses else ''}
     {'<label><input type="checkbox" id="more"> 배합·메모 펼치기</label>' if internal else ''}
     <span class="n" id="n"></span>
