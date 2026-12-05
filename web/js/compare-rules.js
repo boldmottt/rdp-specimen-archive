@@ -7,7 +7,7 @@
  * 되돌리기: #/compare 화면(compare-page.js)과 이 파일을 지우면 된다. 데이터는 읽기만 한다.
  */
 
-import { vehicleInfo, vehicleText } from "./report-rules.js";
+import { FIELD_LABEL, vehicleInfo, vehicleText } from "./report-rules.js";
 
 export const COMPARE_MAX = 4;
 
@@ -45,8 +45,10 @@ export function compareRows(items, opt = {}) {
   add("기본", "code", "패턴", (p) => [t((p.pattern || {}).code), t((p.pattern || {}).nameKo || (p.pattern || {}).name)].filter(Boolean).join(" · "));
   add("기본", "color", "컬러", (p, v) => (opt.vName ? opt.vName(v) : t(v.colorName || v.colorCode)));
   add("기본", "colorCode", "컬러코드", (p, v) => v.colorCode);
-  add("기본", "project", "제안차종", (p) => vehicleText(vehicleInfo(p)));
+  // 열은 컬러 하나 — 그 컬러 기준 차종(대표 + 패턴의 추가 + 이 컬러만의 추가). 시편 상세 · 쇼룸과 같은 조합
+  add("기본", "project", "제안차종", (p, v) => vehicleText(vehicleInfo(p, v)));
   add("기본", "client", "고객", (p) => p.client);
+  add("기본", "developer", FIELD_LABEL.developer, (p) => (p.pattern || {}).developer);
   add("기본", "status", "상태", (p, v) => v.status);
   add("기본", "date", "작업일", (p, v) => v.date);
   add("기본", "rev", "Rev", (p, v) => v.rev);

@@ -20,6 +20,14 @@ test("보이는 값 — 작업자는 컬러 값 우선", () => {
   assert.equal(COL.rating.get(P1, P1.variations[0]), "★★★");
 });
 
+test("보이는 값 — 동판: 도수별 동판(빈 칸은 빼고), 없으면 공통 동판 목록 (CSV 내보내기와 같은 규칙)", () => {
+  const p = { work: { plate: ["00_001", "00_002"] } };
+  assert.equal(COL.plates.get(p, { layerPlates: { "1도": "00_001", "2도": "00_002" } }), "1도=00_001 2도=00_002");
+  assert.equal(COL.plates.get(p, { layerPlates: { "1도": "", "2도": "00_002" } }), "2도=00_002", "빈 도수 동판은 '1도='로 보이지 않는다");
+  assert.equal(COL.plates.get(p, { layerPlates: { "1도": " " } }), "00_001, 00_002", "도수별 동판이 모두 비면 공통 동판");
+  assert.equal(COL.plates.get(p, {}), "00_001, 00_002");
+});
+
 test("정렬 — 숫자 섞인 코드 자연 정렬 · 빈 값은 뒤 · 내림차순", () => {
   const rows = tableRows([P1, P2]);
   assert.deepEqual(sortRows(rows, "colorCode", "asc").map((r) => r.v.colorCode), ["K-1", "K-2", "K-10"]);

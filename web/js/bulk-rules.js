@@ -13,6 +13,7 @@
  *   3) CSV 는 엑셀에서 열리도록 UTF-8 BOM + CRLF. 수식 주입(=,+,-,@,탭,CR)은 앞에 ' 를 붙인다
  *      (OWASP 기준. - 도 포함해야 한다 — 코드가 -T1 로 시작하는 값이 있다).
  */
+import { platesOf } from "./work.js";
 
 /**
  * 컬러 단위 항목을 적용할 컬러 범위.
@@ -106,8 +107,8 @@ export function csvRows(patterns, vidsOf, workOf) {
     const hit = new Set((vidsOf ? vidsOf(p.id) : null) || (p.variations || []).map((v) => v.id));
     (p.variations || []).forEach((v) => {
       if (!hit.has(v.id)) return;
-      const plates = Object.entries(v.layerPlates || {}).filter(([, x]) => x).map(([k, x]) => `${k}=${x}`).join(" / ")
-        || ((p.work || {}).plate || []).join(" / ");
+      const pl = platesOf(p, v);      // 표 보기 · 쇼룸과 같은 규칙
+      const plates = pl.byLayer.map(([k, x]) => `${k}=${x}`).join(" / ") || pl.common.join(" / ");
       const base = [
         p.project, pat.code, pat.name, pat.nameKo, p.client, p.projectName, listText(pat.vehicles), pat.developer, pat.devDate,
         listText(pat.tags),

@@ -97,22 +97,42 @@ export function newDoc() {
   };
 }
 
-/* 배합 칸 안내 — 배치 이름 칸의 경고와 표 위 요약 (규칙은 mix-rules.js 의 mixIssues) */
-const DUP_TIP = "같은 도수·배치·동판이 이 컬러에 또 있어요 — DB에는 한 줄만 들어갑니다. 배치 이름을 다르게 하세요";
+/* 배합 칸 안내 — 배치 이름 칸 · 동판 칸의 경고와 표 위 요약 (규칙은 mix-rules.js 의 mixIssues) */
+const DUP_TIP = "같은 도수·배치·동판이 이 컬러에 또 있어요 — DB에는 한 줄만 들어갑니다. 다른 배합이면 배치 이름을 다르게 하세요";
+const CASE_TIP = "대소문자만 다른 배치 이름이 같은 도수·동판에 또 있어요 — DB에는 다른 배치로 따로 들어갑니다. 다른 배합이면 B2처럼 다른 이름으로, 같은 배합이면 한 줄을 지워 주세요";
 const NOBATCH_TIP = "배치 이름이 없으면 DB로 보낼 때 건너뜁니다";
+const NOPLATE_TIP = "동판이 없으면 DB로 보낼 때 건너뜁니다 — 위 「도수별 동판」에 이 도수의 동판 번호를 적어 주세요";
 /** 첨가제 칸에 보일 값 — g 로 적었으면 그 값, 잉크 대비 % 로 적었으면 '30%'.
  *  저장된 값을 흐린 안내 글씨(placeholder)가 아니라 값으로 보여 준다 — 예전에는 % 값이 안내 글씨처럼 보여 비어 있는 줄 알았다 */
 const mixAddVal = (m, k) => (m[k + "G"] != null ? String(m[k + "G"]) : m[k + "Pct"] != null ? m[k + "Pct"] + "%" : "");
 const mixInkVal = (m, k) => (m.inks && m.inks[k] != null ? String(m.inks[k]) : "");
 
+/** 배치 칸의 경고 종류(동판 없음은 동판 칸에 따로 보인다) */
+const batchIssues = (iss) => (iss || []).filter((x) => x !== "plate");
 function batchTip(iss, m) {
   if (iss.includes("dup")) return DUP_TIP;
+  if (iss.includes("case")) return CASE_TIP;
   if (iss.includes("batch")) return NOBATCH_TIP;
   return m && m.date ? `만든 날 ${m.date}` : "";
 }
-function issueText(nNoBatch, nDup) {
-  const parts = [nNoBatch ? `배치 이름 없는 줄 ${nNoBatch}` : "", nDup ? `도수·배치·동판이 겹치는 줄 ${nDup}` : ""].filter(Boolean);
-  return parts.length ? `⚠ ${parts.join(" · ")} — DB로 보낼 때 건너뜁니다. 노란 칸을 고쳐 주세요` : "";
+/** 동판·패턴 칸 — 내용과 설명(동판이 없으면 경고) */
+function mixSetCell(code, m) {
+  const plate = String(m.plate == null ? "" : m.plate).trim();     // 공백뿐이면 없는 것(mixIssues · 서버와 같은 기준)
+  return {
+    cls: "mix-set" + (plate ? "" : " empty"),
+    html: `${plate ? esc(plate) : "동판 없음"}<i>${esc(code)}</i>`,
+    title: plate ? `DB 키: ${code} · ${m.layer || ""} · ${plate}` : NOPLATE_TIP,
+  };
+}
+/** 표 위 요약 — iss 는 mixIssues 결과(줄마다 문제 목록). 종류마다 한 줄 */
+function issueText(iss) {
+  const n = (k) => (iss || []).filter((x) => x.includes(k)).length;
+  const skip = [n("plate") ? `동판 없는 줄 ${n("plate")}` : "", n("batch") ? `배치 이름 없는 줄 ${n("batch")}` : ""].filter(Boolean);
+  return [
+    skip.length ? `⚠ ${skip.join(" · ")} — DB로 보낼 때 건너뜁니다.${n("plate") ? " 동판은 위 「도수별 동판」에 적어 주세요" : " 노란 칸을 채워 주세요"}` : "",
+    n("dup") ? `⚠ 도수·배치·동판이 겹치는 줄 ${n("dup")} — DB에는 그중 한 줄만 들어갑니다. 노란 칸의 배치 이름을 다르게 해 주세요` : "",
+    n("case") ? `⚠ 대소문자만 다른 배치 이름 ${n("case")}줄 — DB에는 다른 배치로 따로 들어갑니다. 노란 칸을 확인해 주세요` : "",
+  ].filter(Boolean).join("\n");
 }
 
 function fieldRow(label, key, opts) {
@@ -393,11 +413,12 @@ export function renderDrawer() {
           <button type="button" class="mini-btn" data-nextbatch="${esc(lay)}" title="이 도수의 마지막 배치를 복사해 다음 번호로 — 잉크·첨가제는 그대로, 결과·실측 LAB·기준은 비웁니다">+ 다음 배치</button>
           <button type="button" class="mini-btn" data-blankbatch="${esc(lay)}" title="이 도수에 빈 배치 한 줄 (이름만 다음 번호)">+ 빈 배치</button></td></tr>`;
       }
-      const iss = issues[mi] || [];
+      const iss = batchIssues(issues[mi]);
+      const set = mixSetCell(layerCodeOf(d, v, m.layer), m);
       return lhead + `<tr data-mi="${mi}">
         <td><input type="checkbox" data-pick="${mi}" aria-label="${esc(lay)} ${esc(m.batch || "")} 고르기" style="accent-color:#141517"></td>
         <td><input data-mf="layer" list="mix-layers" value="${esc(lay)}" style="width:44px" aria-label="도수" title="숫자만 적으면 '도'를 붙입니다 (2 → 2도)"></td>
-        <td class="mix-set${m.plate ? "" : " empty"}" title="DB 키: ${esc(layerCodeOf(d, v, m.layer))} · ${esc(m.layer || "")} · ${esc(m.plate || "동판 없음")}">${m.plate ? esc(m.plate) : "동판 없음"}<i>${esc(layerCodeOf(d, v, m.layer))}</i></td>
+        <td class="${set.cls}" title="${esc(set.title)}">${set.html}</td>
         <td><input data-mf="batch" class="${iss.length ? "warn" : ""}" value="${esc(m.batch || "")}" placeholder="배치 필요" title="${esc(batchTip(iss, m))}" style="width:72px" aria-label="배치"></td>
         ${inkCols.map((c) => `<td><input data-mf="ink:${esc(c)}" inputmode="decimal" value="${m.inks && m.inks[c] != null ? esc(m.inks[c]) : ""}" style="width:40px" aria-label="${esc(c)} g"></td>`).join("")}
         ${showMatting ? addCell(m, "matting", "소광") : ""}
@@ -430,7 +451,7 @@ export function renderDrawer() {
             <button class="mini-btn" data-labclear="${mi}">LAB 지우기</button>
           </div></td></tr>` : "");
     }).join("");
-    const nNoBatch = issues.filter((x) => x.includes("batch")).length, nDup = issues.filter((x) => x.includes("dup")).length;
+    const issueMsg = issueText(issues);
     body = `<div class="rdp-bar">
           <button class="mini-btn" id="rdpdiff">DB와 비교</button>
           <button class="mini-btn" id="rdpsync">DB에서 가져오기</button>
@@ -447,7 +468,7 @@ export function renderDrawer() {
           const plate = layerPlate(v, l);
           const list = plate ? platePatterns(plate) : [];
           return `<div class="lp-row"><span class="lp-l">${esc(l)}</span>
-              <span class="lp-k">동판</span><input data-lp="${esc(l)}" value="${esc(plate)}" placeholder="동판 번호">
+              <span class="lp-k">동판</span><input data-lp="${esc(l)}" value="${esc(plate)}" placeholder="동판 번호"${plate ? "" : ` class="warn" title="${esc(NOPLATE_TIP)}"`}>
               <span class="lp-k">패턴</span><input class="lp-pat" data-lpat="${esc(l)}" value="${esc(((v.layerPatterns || {})[l]) || "")}" placeholder="${esc(list.length ? list.map((x) => x.label).join(" · ") : (d.pattern.code || ""))}" title="이 도수의 패턴 코드 — 이 도수 배합은 DB에 이 코드로 들어갑니다 (비우면 시편 코드)">
               <span class="lp-db" data-dbplate="${esc(plate)}" data-lplayer="${esc(l)}"></span></div>`;
         }).join("")}
@@ -466,7 +487,7 @@ export function renderDrawer() {
           <button type="button" class="mini-btn" id="reload-inks">잉크 목록 새로고침</button> ${esc(App.inkCatalogError)}
           배합은 <b>도수별 동판 · 패턴 코드</b>에 속해서 DB에도 그 패턴 코드로 들어갑니다.</div>
         <button type="button" class="mini-btn" id="normalize-ink-names">이 컬러의 별칭 정리·중량 합산</button>
-        <div class="mix-issues" id="mix-issues" role="status"${nNoBatch || nDup ? "" : " hidden"}>${issueText(nNoBatch, nDup)}</div>
+        <div class="mix-issues" id="mix-issues" role="status"${issueMsg ? "" : " hidden"}>${esc(issueMsg)}</div>
         <div class="tbl-wrap" style="margin:8px -6px"><table class="mix-edit">${head}${rows}</table></div>
         <datalist id="mix-layers">${[...layerNames, nextLayer].map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
         <div style="display:flex;gap:6px;margin-top:12px">
@@ -720,7 +741,10 @@ export function renderDrawer() {
       }
       const db = row && row.querySelector("[data-dbplate]");
       if (db) { db.dataset.dbplate = plate; loadDbPlate(db); }
+      el.classList.toggle("warn", !plate);
+      el.title = plate ? "" : NOPLATE_TIP;
       refreshMixSets(el.dataset.lp);
+      markIssues();      // 동판을 적으면 '동판 없음' 경고와 표 위 요약도 바로 사라진다
     }));
     // 배합 행의 '동판·패턴' 칸만 갱신 (입력 중인 칸을 지우지 않게)
     function refreshMixSets(layer) {
@@ -729,25 +753,24 @@ export function renderDrawer() {
         if (!m || (layer && m.layer !== layer)) return;
         const td = tr.querySelector(".mix-set");
         if (!td) return;
-        const code = layerCodeOf(d, v, m.layer);
-        td.className = "mix-set" + (m.plate ? "" : " empty");
-        td.innerHTML = `${m.plate ? esc(m.plate) : "동판 없음"}<i>${esc(code)}</i>`;
-        td.title = `DB 키: ${code} · ${m.layer || ""} · ${m.plate || "동판 없음"}`;
+        const set = mixSetCell(layerCodeOf(d, v, m.layer), m);
+        td.className = set.cls; td.innerHTML = set.html; td.title = set.title;
       });
     }
-    // 배치 칸의 경고(이름 없음 · 도수·배치·동판 중복)와 표 위 요약 — 다시 그리지 않고 칸만 고친다(입력 중 초점 유지)
+    // 배치 칸의 경고(이름 없음 · 중복 · 대소문자만 다름)와 표 위 요약(동판 없음 포함) — 다시 그리지 않고 칸만 고친다(입력 중 초점 유지)
     const markIssues = () => {
       const iss = mixIssues(v.mixes);
       $$("table.mix-edit tr[data-mi]").forEach((tr) => {
         const mi = Number(tr.dataset.mi);
         const b = tr.querySelector('[data-mf="batch"]');
         if (!b || !v.mixes[mi]) return;
-        b.classList.toggle("warn", (iss[mi] || []).length > 0);
-        b.title = batchTip(iss[mi] || [], v.mixes[mi]);
+        const bi = batchIssues(iss[mi]);
+        b.classList.toggle("warn", bi.length > 0);
+        b.title = batchTip(bi, v.mixes[mi]);
       });
       const box = $("#mix-issues");
       if (box) {
-        const t = issueText(iss.filter((x) => x.includes("batch")).length, iss.filter((x) => x.includes("dup")).length);
+        const t = issueText(iss);
         box.textContent = t; box.hidden = !t;
       }
     };
@@ -859,10 +882,12 @@ export function renderDrawer() {
         if (f === "change") m.change = el.value.trim();
         if (f === "layer") {
           m.layer = normLayer(el.value);       // 2 → 2도 (같은 도수가 '2'와 '2도'로 갈라지지 않게)
-          // 도수를 옮기면 그 도수의 동판을 따라간다 (동판·패턴 세트)
+          // 도수를 옮기면 그 도수의 동판을 따라간다 (동판·패턴 세트) — 그 도수에 아직 동판이 없으면
+          // 「+ 도수 추가」와 같은 규칙으로 작업 정보의 동판 목록 순서(2도 → 두 번째 동판)를 쓴다. 그것도 없으면 그대로 둔다
           const lp = (v.layerPlates || {})[m.layer]
-            || ((v.mixes || []).find((x) => x !== m && x.layer === m.layer && x.plate) || {}).plate;
-          if (lp) m.plate = lp;
+            || ((v.mixes || []).find((x) => x !== m && x.layer === m.layer && x.plate) || {}).plate
+            || (layerNo(m.layer) ? ((d.work && d.work.plate) || [])[layerNo(m.layer) - 1] : "");
+          if (lp && lp !== m.plate) { m.plate = lp; toast(`${m.layer}로 옮기면서 동판도 바꿨어요 → ${lp}`); }
           rerenderKeepFocus();
         }
       };

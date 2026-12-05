@@ -21,6 +21,20 @@ export const WORK_PATTERN_KEYS = ["sop", "emboss", "pad", "plate"];
 
 const str = (v) => (v == null ? "" : String(v).trim());
 
+/**
+ * 이 컬러의 동판 — 도수별 동판(빈 칸은 빼고 도수 번호순)이 있으면 그것, 없으면 시편 공통 동판 목록(work.plate).
+ * 표 보기 · CSV 내보내기 · 쇼룸이 같은 규칙으로 보인다(화면마다 다른 동판이 보이지 않게). byLayer 가 있으면 common 은 비운다.
+ * @returns {{byLayer: Array<[string, string]>, common: string[]}}
+ */
+export function platesOf(p, v) {
+  const no = (l) => { const m = /(\d+)/.exec(l); return m ? Number(m[1]) : 0; };
+  const byLayer = Object.entries((v && v.layerPlates) || {}).map(([l, x]) => [str(l), str(x)]).filter(([l, x]) => l && x)
+    .sort((a, b) => no(a[0]) - no(b[0]) || a[0].localeCompare(b[0]));
+  const wp = ((p && p.work) || {}).plate;
+  const common = byLayer.length ? [] : (Array.isArray(wp) ? wp : [wp]).map(str).filter(Boolean);
+  return { byLayer, common };
+}
+
 /** 유효 작업정보 — 컬러 덮어쓰기가 이긴다 */
 export function workOf(p, v) {
   const base = (p && p.work) || {};

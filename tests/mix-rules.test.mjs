@@ -113,7 +113,7 @@ test("inkSum — 잉크 합(g)", () => {
   assert.equal(inkSum({ inks: { a: 0.1, b: 0.2 } }), 0.3, "소수 오차를 다듬는다");
 });
 
-test("mixIssues — 배치 이름 없음 · 같은 도수·배치·동판 중복", () => {
+test("mixIssues — 배치 이름 없음 · 같은 도수·배치·동판 중복 · 대소문자만 다름 · 동판 없음", () => {
   const mixes = [
     { layer: "1도", batch: "B1", plate: "26_001" },
     { layer: "1도", batch: "b1", plate: "26_001" },
@@ -121,7 +121,20 @@ test("mixIssues — 배치 이름 없음 · 같은 도수·배치·동판 중복
     { layer: "2도", batch: "B1", plate: "26_001" },
     { layer: "1도", batch: "", plate: "26_001" },
   ];
-  assert.deepEqual(mixIssues(mixes), [["dup"], ["dup"], [], [], ["batch"]]);
+  // B1 · b1 은 DB 키(대소문자를 가린다)로는 다른 배치 — 한 줄만 들어가는 '중복'이 아니라 따로 들어간다고 알린다
+  assert.deepEqual(mixIssues(mixes), [["case"], ["case"], [], [], ["batch"]]);
+  // 똑같은 이름이면 중복(DB에는 한 줄만), 대소문자만 다른 줄이 함께 있으면 그 줄은 'case'
+  assert.deepEqual(mixIssues([
+    { layer: "1도", batch: "B1", plate: "26_001" },
+    { layer: "1도", batch: "B1", plate: "26_001" },
+    { layer: "1도", batch: "b1", plate: "26_001" },
+  ]), [["dup"], ["dup"], ["case"]]);
+  // 동판이 없으면 DB로 보낼 때 건너뛴다(server._plan_push 의 '동판 없음') — 배치 문제와 함께 알린다
+  assert.deepEqual(mixIssues([
+    { layer: "1도", batch: "B1", plate: "" },
+    { layer: "1도", batch: "", plate: " " },
+    { layer: "1도", batch: "B2" },
+  ]), [["plate"], ["plate", "batch"], ["plate"]]);
   // 동판은 그 도수의 대표 동판으로 따져 볼 수 있다
   const lp = { "1도": "26_001" };
   assert.deepEqual(mixIssues([{ layer: "1도", batch: "B1" }, { layer: "1도", batch: "B1", plate: "26_001" }], (m) => m.plate || lp[m.layer]), [["dup"], ["dup"]]);

@@ -14,7 +14,7 @@ import { $, $$, App, byId, esc, fmtDate, imgUrl, inCart, layers, thumbUrl, toast
 import { renderCart } from "./proposal.js";
 import { GROUPS, GROUP, groupRows } from "./table-rules.js";
 import { rateHTML, bindRate } from "./rating.js";
-import { workOf } from "./work.js";
+import { platesOf, workOf } from "./work.js";
 import { FIELD_LABEL, vehicleInfo } from "./report-rules.js";
 import {
   CHIP, FAN, GRID, VIEW3D, COLS, fitColumns, orderVars, fanSlots, restLayout, fanLayout, layoutGroups, maxScroll, rowVisible, flowSlots, loupeZoom,
@@ -527,12 +527,13 @@ function paintPanel() {
   const d = $("#sh-pick"), { p, vars, i } = PK, v = vars[i];
   const w = workOf(p, v);
   const coat = (v.coating || []).filter((c) => c && (c.code || c.maker));
-  const plates = (Array.isArray(w.plate) ? w.plate : [w.plate]).filter(Boolean);
+  const pl = platesOf(p, v);      // 이 컬러의 도수별 동판, 없으면 시편 공통 동판 (표 보기 · CSV 와 같은 규칙)
   const ly = layers(v);
   const veh = vehicleInfo(p, v);
   const rows = [
     ["도장 컬러", coat.map((c) => `<b>${esc(c.code || "—")}</b>${c.maker ? ` <small>${esc(c.maker)}</small>` : ""}`).join(", ")],
-    ["동판", [plates.map((x) => `<code>${esc(x)}</code>`).join(" "), ly.length ? esc(ly.join(" · ")) : ""].filter(Boolean).join(" · ")],
+    ["동판", pl.byLayer.length ? pl.byLayer.map(([l, x]) => `${esc(l)} <code>${esc(x)}</code>`).join(" · ")
+      : [pl.common.map((x) => `<code>${esc(x)}</code>`).join(" "), ly.length ? esc(ly.join(" · ")) : ""].filter(Boolean).join(" · ")],
     // 차종 · 사람 칸은 시편 상세 · 편집기와 같은 이름 · 같은 조합(report-rules.js 의 FIELD_LABEL · vehicleInfo)
     [FIELD_LABEL.project, veh.main ? `<b>${esc(veh.main)}</b>${veh.name ? ` <small>${esc(veh.name)}</small>` : ""}` : ""],
     [FIELD_LABEL.vehicles, esc(veh.extra.join(" · "))],

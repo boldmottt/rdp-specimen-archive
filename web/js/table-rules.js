@@ -6,6 +6,7 @@
  * tests/table.test.mjs 가 검사한다.
  */
 import { splitList } from "./doc-rules.js";
+import { platesOf } from "./work.js";
 
 const t = (x) => (x == null ? "" : Array.isArray(x) ? x.join(", ") : String(x)).trim();
 
@@ -27,7 +28,8 @@ export const COLUMNS = [
   { key: "client", label: "고객", get: (p) => p.client, edit: "p.client" },
   { key: "worker", label: "작업자", get: (p, v) => (own(v, "worker") ? v.work.worker : (p.work || {}).worker), edit: "work.worker" },
   { key: "place", label: "작업 장소", get: (p, v) => (own(v, "place") ? v.work.place : (p.work || {}).place), edit: "work.place" },
-  { key: "plates", label: "동판", get: (p, v) => Object.entries(v.layerPlates || {}).map(([k, x]) => `${k}=${x}`).join(" ") || t((p.work || {}).plate) },
+  // 동판 — 도수별 동판이 있으면 그것, 없으면 공통 동판 목록(work.js 의 platesOf — CSV 내보내기 · 쇼룸과 같은 규칙)
+  { key: "plates", label: "동판", get: (p, v) => { const x = platesOf(p, v); return x.byLayer.map(([l, pl]) => `${l}=${pl}`).join(" ") || x.common.join(", "); } },
   { key: "photos", label: "사진", get: (p, v) => String((v.images || []).length), sort: (p, v) => (v.images || []).length },
   { key: "mixes", label: "배합", get: (p, v) => String((v.mixes || []).length), sort: (p, v) => (v.mixes || []).length },
   { key: "tags", label: "태그", get: (p) => t((p.pattern || {}).tags), edit: "tags" },

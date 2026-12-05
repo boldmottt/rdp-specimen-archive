@@ -189,7 +189,7 @@ function testPattern(p, t) {
       : low(p.pattern.code).startsWith(t.val);
   }
   if (t.key === "updated") return updatedWithin(p, t.val, Q_NOW);
-  // 개발년도 — 패턴 코드(M-60213-F2 → 2026)에서, 안 되면 개발 년월·가장 이른 작업일 (report-rules.js 와 같은 규칙)
+  // 개발년도 — 패턴 코드(M-60213-F2 → 2026)에서, 안 되면 개발 시점(pattern.devDate)·가장 이른 작업일 (report-rules.js 와 같은 규칙)
   if (t.key === "devyear") return String(devInfo(p).year || "") === t.val.replace(/년$/, "");
   if (t.key === "developer") return low((p.pattern || {}).developer) === t.val;
   return true;

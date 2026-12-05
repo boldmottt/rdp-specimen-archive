@@ -120,7 +120,7 @@ export function startInline(el, pid, vid) {
     const val = inp.value.trim();
     restore();
     if ((cur == null ? "" : String(cur)) === val) return;
-    // 값 맞추기 — 새 시편 화면과 저장된 시편이 같은 규칙(날짜 · 개발 년월 · 쉼표 목록 · 빈 컬러 라벨)
+    // 값 맞추기 — 새 시편 화면과 저장된 시편이 같은 규칙(날짜 · 개발 시점 · 쉼표 목록 · 빈 컬러 라벨)
     let out = val;
     if (isDate && val) {
       const m2 = /^(\d{4})[.\-/]?(\d{2})[.\-/]?(\d{2})$/.exec(val.replace(/\s/g, ""));

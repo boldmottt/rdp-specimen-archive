@@ -183,20 +183,25 @@ export function inkSum(m) {
 }
 
 /**
- * 저장 전에 알려 줄 것 — 줄 번호(원래 순서)마다 문제 목록.
+ * 저장 전에 알려 줄 것 — 줄 번호(원래 순서)마다 문제 목록. 서버의 DB 전송 계획(server._plan_push)과 같은 기준이다.
+ *   plate: 동판 없음(DB 로 보낼 때 '동판 없음'으로 건너뜀)
  *   batch: 배치 이름 없음(DB 로 보낼 때 '배치번호 필요'로 건너뜀)
  *   dup:   같은 도수·배치·동판이 이 컬러에 또 있음(한 줄만 DB 에 들어감)
+ *   case:  배치 이름이 대소문자만 다름(B1 · b1) — DB 키는 대소문자를 가려서 둘 다 따로 들어간다(오타일 때가 많아 알려만 준다)
  * plateOf(m) 는 그 줄이 DB 에 들어갈 동판(없으면 m.plate)
  */
 export function mixIssues(mixes, plateOf) {
   const pl = plateOf || ((m) => m.plate);
-  const key = (m) => [s(m.layer), s(m.batch).toLowerCase(), s(pl(m))].join("\u0001");
-  const count = new Map();
-  (mixes || []).forEach((m) => { if (s(m.batch)) count.set(key(m), (count.get(key(m)) || 0) + 1); });
+  const key = (m, fold) => [s(m.layer), fold ? s(m.batch).toLowerCase() : s(m.batch), s(pl(m))].join("\u0001");
+  const exact = new Map(), loose = new Map();
+  const bump = (map, k) => map.set(k, (map.get(k) || 0) + 1);
+  (mixes || []).forEach((m) => { if (s(m.batch)) { bump(exact, key(m)); bump(loose, key(m, true)); } });
   return (mixes || []).map((m) => {
     const out = [];
+    if (!s(pl(m))) out.push("plate");
     if (!s(m.batch)) out.push("batch");
-    else if (count.get(key(m)) > 1) out.push("dup");
+    else if (exact.get(key(m)) > 1) out.push("dup");
+    else if (loose.get(key(m, true)) > 1) out.push("case");
     return out;
   });
 }

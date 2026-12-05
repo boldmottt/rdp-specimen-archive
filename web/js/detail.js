@@ -283,7 +283,7 @@ function patternInfoHTML(p, v) {
   const chips = (arr) => ((arr || []).length ? `<span class="chipline">${arr.map((x) => `<span class="mini">${esc(x)}</span>`).join("")}</span>` : "—");
   const di = devInfo(p);
   const ym = di.year ? `${di.year}.${String(di.month).padStart(2, "0")}` : "";
-  // 개발 시점: 패턴 코드에서 읽히면 그 값(고칠 것 없음), 아니면 개발 년월 칸(pattern.devDate)
+  // 개발 시점: 패턴 코드에서 읽히면 그 값(고칠 것 없음), 아니면 개발 시점 칸(pattern.devDate)
   const dev = di.source === "code"
     ? `<dd data-tip="패턴 코드에서 읽었습니다">${esc(ym)}</dd>`
     : `<dd data-f="pattern.devDate" data-tip="패턴 코드 규칙에 안 맞을 때만 적습니다 — 예: 2025-02${di.source === "date" ? " (비우면 가장 이른 작업일 기준)" : ""}">${pat.devDate ? esc(pat.devDate) : di.source === "date" ? `<span class="is-empty">${esc(ym)} (작업일 기준)</span>` : "—"}</dd>`;

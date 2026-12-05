@@ -102,7 +102,7 @@ const COLS = [
   ["image", "이미지", "c-img", (r, i, href) => `<a href="${href}">${r.image ? `<img src="${thumbUrl(r.image.pid, r.image.file, 240)}" alt="">` : `<div class="rp-noimg">사진 없음</div>`}</a>`],
   ["kind", "분류", "c-k", (r) => (r.kind ? esc(KIND_LABEL[r.kind] || r.kind) : "—")],
   ["name", "패턴이름", "c-name", (r) => `${esc(r.name) || dim("—")}${has("cat") && r.cat ? `<small>분류 ${esc(r.cat)}</small>` : ""}`],
-  ["", "패턴코드", "c-code", (r, i, href) => `<a href="${href}">${esc(r.code)}</a>${has("date") && guessed(r) ? `<small title="코드가 개발일 규칙(G/M+숫자 5자리)이 아니어서 ${r.source === "devDate" ? "직접 적은 개발 년월" : "가장 이른 작업일"}로 셌습니다">개발일 추정</small>` : ""}`],
+  ["", "패턴코드", "c-code", (r, i, href) => `<a href="${href}">${esc(r.code)}</a>${has("date") && guessed(r) ? `<small title="코드가 개발일 규칙(G/M+숫자 5자리)이 아니어서 ${r.source === "devDate" ? "편집기에 적은 개발 시점" : "가장 이른 작업일"}로 셌습니다">개발일 추정</small>` : ""}`],
   ["developer", "담당자", "c-dev", (r) => esc(r.developer) || dim("미입력")],
   ["vehicles", "제안차종", "c-veh", (r) => chips(r)],
   ["colors", "베리에이션", "c-n", (r) => `${r.colors}개`],
@@ -157,7 +157,7 @@ function paint() {
     ${!rows.length ? `<p class="rp-empty">조건에 맞는 패턴이 없습니다.</p>`
       : !on.length ? `<p class="rp-empty">보고서 구성에서 넣을 칸을 하나 이상 고르세요.</p>`
       : on.map((k) => SECTION_HTML[k](rows, sm)).join("")}
-    ${sm.noDate ? `<p class="rp-warn no-print">개발일을 알 수 없는 패턴 ${sm.noDate}개는 연도 없이 셌습니다 — 패턴 코드 규칙(M-60213-F2)을 쓰거나 편집기에서 '개발 년월'을 적어 주세요.</p>` : ""}
+    ${sm.noDate ? `<p class="rp-warn no-print">개발일을 알 수 없는 패턴 ${sm.noDate}개는 연도 없이 셌습니다 — 패턴 코드 규칙(M-60213-F2)을 쓰거나 편집기에서 '개발 시점'을 적어 주세요.</p>` : ""}
   </div>`;
   bindTitles();
 }

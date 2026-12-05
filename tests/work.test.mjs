@@ -1,7 +1,7 @@
 /* 컬러별 작업정보 규칙 테스트 — node --test tests/work.test.mjs */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { workOf, workSource, cleanVarWork, overrides, WORK_VAR_KEYS } from "../web/js/work.js";
+import { workOf, workSource, cleanVarWork, overrides, platesOf, WORK_VAR_KEYS } from "../web/js/work.js";
 
 const p = { work: { place: "미성통상", worker: "김동훈 부장", machine: "1호기", sop: "2027-01", emboss: "평엠보", volume: "10" } };
 const v = { id: "v02", work: { place: "API", worker: "  " } };   // 작업자 빈 값 = 상속
@@ -47,4 +47,14 @@ test("overrides — 그 키를 덮어쓴 컬러 수", () => {
 
 test("WORK_VAR_KEYS 는 p.work 실제 키와 맞는다", () => {
   WORK_VAR_KEYS.forEach((k) => assert.ok(k in p.work, k));
+});
+
+test("platesOf — 도수별 동판(빈 칸 빼고 도수 번호순), 없으면 공통 동판 (표 보기 · CSV · 쇼룸 같은 규칙)", () => {
+  const p = { work: { plate: ["00_001", " 00_002 ", ""] } };
+  assert.deepEqual(platesOf(p, { layerPlates: { "10도": "00_010", "2도": "00_002", "1도": " 00_001 " } }),
+    { byLayer: [["1도", "00_001"], ["2도", "00_002"], ["10도", "00_010"]], common: [] });
+  assert.deepEqual(platesOf(p, { layerPlates: { "1도": "" } }), { byLayer: [], common: ["00_001", "00_002"] }, "빈 도수 동판뿐이면 공통 동판");
+  assert.deepEqual(platesOf(p, {}), { byLayer: [], common: ["00_001", "00_002"] });
+  assert.deepEqual(platesOf({ work: { plate: "00_009" } }, null), { byLayer: [], common: ["00_009"] }, "옛 데이터의 문자열 동판");
+  assert.deepEqual(platesOf({}, {}), { byLayer: [], common: [] });
 });
