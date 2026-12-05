@@ -674,7 +674,7 @@ textarea.inline-input{min-height:64px;resize:vertical}
 .itag{border:1px solid var(--line-2);background:#fff;border-radius:999px;padding:3px 10px;font-size:11px;font-family:var(--mono);color:var(--ink-2);cursor:pointer;transition:.12s}
 .itag:hover{border-color:var(--ink);color:var(--ink)}
 .itag.on{background:#efece5;border-color:var(--ink);color:var(--ink);font-weight:600}
-.ink-tags #ink-new{border:1px dashed var(--line-2);background:#fff;border-radius:999px;padding:3px 10px;font-size:11px;width:96px;color:var(--ink)}
+.ink-tags #ink-new{border:1px dashed var(--line-2);background:#fff;border-radius:999px;padding:3px 10px;font-size:11px;width:150px;color:var(--ink)}  /* 자리표시 '+ 정식명 또는 별칭'이 잘리지 않게 */
 .ink-tags #ink-new:focus{outline:none;border-style:solid;border-color:var(--ink)}
 .ink-note{font-size:12px;color:var(--ink-3);line-height:1.6;margin:-4px 0 12px}
 .ink-note b{color:var(--ink-2);font-weight:600}

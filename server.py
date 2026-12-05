@@ -3525,7 +3525,8 @@ class Handler(BaseHTTPRequestHandler):
             removed = []
             print(f"[warn] gc 실패 {pid}: {e}")
         return self.json({"ok": True, "id": pid, "savedAt": doc["updatedAt"], "rev": doc["rev"], "warnings": warns,
-                          "removedImages": removed, "renamedFrom": doc.get("renamedFrom")})
+                          "removedImages": removed, "renamedFrom": doc.get("renamedFrom"),
+                          "createdAt": doc.get("createdAt") or ""})
 
     def serve_thumb(self, pid, name, w, base=None, cache_dir=None, cache="max-age=604800"):
         """카드용 축소본. 큰 원본을 브라우저가 급하게 줄이면 무아레가 생겨서 미리 Lanczos로 줄여 캐시한다.

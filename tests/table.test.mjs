@@ -40,6 +40,13 @@ test("칸 고치기 — 컬러 칸·공통 칸·작업자(컬러 값 우선)·�
   assert.deepEqual([d.work.worker, d.variations[1].work.worker], ["김", "최"]);
   applyCell(d, "v1", "worker", "이");                     // v1 은 공통값을 고친다
   assert.equal(d.work.worker, "이");
+  assert.equal(applyCell(d, "v2", "worker", "이"), true);  // 컬러 값을 공통값과 같게 → 덮어쓰기를 지운다
+  assert.equal(d.variations[1].work, undefined);
+  d = clone(P1);
+  applyCell(d, "v2", "worker", "");                        // 비우면 공통값을 따른다
+  assert.equal(d.variations[1].work, undefined);
+  assert.equal(COL.worker.get(d, d.variations[1]), "김");
+  d = clone(P1);
   assert.equal(applyCell(d, "v1", "tags", "우드, 엠보"), true);
   assert.deepEqual(d.pattern.tags, ["우드", "엠보"]);
   assert.throws(() => applyCell(d, "v1", "code", "X"));

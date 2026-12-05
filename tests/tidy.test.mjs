@@ -99,3 +99,18 @@ test("되돌리기 — 고치기 전 사본으로, rev·updatedAt 은 지금 것
   assert.deepEqual([d.rev, d.updatedAt, d.extra], ["r2", "t2", undefined]);
   assert.equal(restoreDoc(d, old), false);                 // 이미 같으면 저장 안 함
 });
+
+test("개발 담당자 · 차종명도 정리 대상 — 갈라진 담당자는 '비슷한 값'으로 잡고 한 번에 합친다", async () => {
+  const { qualityIssues, mergeValues, slotsOf } = await import("../web/js/tidy-rules.js");
+  const ps = [
+    { id: "A", projectName: "샘플 차종", pattern: { code: "W01", developer: "담당자A" }, variations: [{ id: "v01" }] },
+    { id: "B", projectName: "샘플  차종 ", pattern: { code: "W02", developer: "담당자 A" }, variations: [{ id: "v01" }] },
+  ];
+  const q = qualityIssues(ps);
+  assert.ok(q.similar.some((x) => x.field === "developer"), "담당자A / 담당자 A");
+  assert.ok(q.space.some((x) => x.pid === "B" && x.msg.startsWith("차종명")), "차종명의 겹친·끝 공백");
+  const d = JSON.parse(JSON.stringify(ps[1]));
+  assert.equal(mergeValues(d, "developer", ["담당자 A"], "담당자A"), true);
+  assert.equal(d.pattern.developer, "담당자A");
+  assert.deepEqual(slotsOf(ps[0], "projectName").map((s) => s.get()), ["샘플 차종"]);
+});

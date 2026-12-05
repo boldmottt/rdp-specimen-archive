@@ -3,13 +3,15 @@ import { App, adoptServerCopy, apiPut, byId, clone, colorNameFor, esc, markSaved
 import { valueCounts } from "./facets.js";
 import { statusChoices } from "./table-rules.js";
 import { normMonth } from "./csv-import.js";
+import { cleanVarWork } from "./work.js";
+import { splitList } from "./doc-rules.js";
 import { renderDetail } from "./detail.js";
 import { openEditor } from "./editor.js";
 
 /* ---------------- inline edit ---------------- */
 // 쉼표로 여러 개를 적는 칸 — 편집기(editor.js)와 같은 규칙: 동판 · 태그 · 추가 제안차종
 const LIST_KEY = /(^|\.)(plate|tags|vehicles)$/;
-const toList = (val) => val.split(",").map((x) => x.trim()).filter(Boolean);
+const toList = (val) => splitList(val);   // 빈 것 · 겹치는 것 빼기(편집기 · 표와 같은 규칙)
 const saveChain = new Map();
 function queueSave(pid, fn) {
   const prev = saveChain.get(pid) || Promise.resolve();
@@ -166,6 +168,11 @@ export function startInline(el, pid, vid) {
       const tgt = isVar ? (d.variations || []).find((x) => x.id === v.id) : d;
       if (!tgt) return false;
       apply(tgt);
+      // 컬러 작업값을 비우거나 공통값과 같게 고치면 덮어쓰기를 지운다(편집기 저장과 같은 정리)
+      if (isVar && rel.startsWith("work.")) {
+        const w = cleanVarWork(tgt.work, d.work);
+        if (w) tgt.work = w; else delete tgt.work;
+      }
       const nm = autoName(tgt);
       if (nm) toast(`컬러명 자동 입력: ${nm}`);
       return true;
@@ -174,7 +181,11 @@ export function startInline(el, pid, vid) {
   };
   inp.onblur = commit;
   inp.onkeydown = async (e) => {
-    if (e.key === "Enter" && !multi) { e.preventDefault(); inp.blur(); }
+    if (e.key === "Enter" && !multi) {
+      // 입력 도우미 목록(datalist)에서 Enter 로 고른 값이 먼저 들어오게 — 그때는 기본 동작을 두고 다음 차례에 확정
+      if (inp.list) setTimeout(() => inp.blur(), 0);
+      else { e.preventDefault(); inp.blur(); }
+    }
     if (e.key === "Escape") { e.preventDefault(); inp.onblur = null; restore(); }
     if (e.key === "Tab") {
       // Tab = 확정하고 다음(Shift+Tab 은 이전) 칸 — 칸마다 마우스로 다시 누르지 않아도 된다

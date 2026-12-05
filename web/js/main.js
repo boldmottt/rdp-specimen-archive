@@ -27,8 +27,8 @@ export function rerender() {
   searchNav = false;
   document.body.classList.remove("board-mode");   // 컬러 보드 전용 인쇄 규칙은 이 화면에서만
   document.body.classList.remove("compare-mode");  // 비교 화면 인쇄 규칙(가로)도 그 화면에서만
-  document.body.classList.remove("report-mode");
-  document.body.classList.remove("show-mode");     // 연출 보기는 목차에서만 (renderCatalog 가 다시 켠다)   // 개발 실적 보고서 인쇄 규칙(A4 가로)도 그 화면에서만
+  document.body.classList.remove("report-mode");   // 개발 실적 보고서 인쇄 규칙(A4 가로)도 그 화면에서만
+  document.body.classList.remove("show-mode");     // 연출 보기는 목차에서만 (renderCatalog 가 다시 켠다)
   const nav = $("#navhome");
   if (nav) nav.style.display = h ? "" : "none";
   if (h === "/new") {

@@ -15,8 +15,10 @@ export const FIELDS = [
   { key: "status", label: "상태", scope: "v" },
   { key: "note", label: "컬러 메모", scope: "v", multiline: true },
   { key: "client", label: "고객", scope: "p" },
+  { key: "projectName", label: "차종명", scope: "p" },
   { key: "name", label: "패턴명", scope: "pattern" },
   { key: "nameKo", label: "패턴 한글명", scope: "pattern" },
+  { key: "developer", label: "개발 담당자", scope: "pattern" },   // 개발 실적 보고서가 이 값으로 묶는다 — 갈라지면 집계가 쪼개진다
   { key: "worker", label: "작업자", scope: "work" },
   { key: "place", label: "작업 장소", scope: "work" },
   { key: "machine", label: "설비", scope: "work" },
@@ -162,7 +164,7 @@ export function tagUsage(patterns) {
 
 /* ---------- 정리할 것 ---------- */
 
-const SPACE_FIELDS = ["colorName", "colorCode", "status", "client", "name", "nameKo", "worker", "place", "machine", "tags"];
+const SPACE_FIELDS = ["colorName", "colorCode", "status", "client", "projectName", "name", "nameKo", "developer", "worker", "place", "machine", "tags"];
 const badSpace = (s) => s !== s.trim() || /\s{2,}/.test(s);
 const tidySpace = (s) => s.replace(/\s+/g, " ").trim();
 
@@ -207,7 +209,7 @@ export function qualityIssues(patterns) {
     if (!((p.pattern || {}).tags || []).length) out.noTag.push({ pid: p.id, vid: "", msg: "" });
     if (!t(p.client).trim()) out.noClient.push({ pid: p.id, vid: "", msg: "" });
   });
-  ["client", "worker", "place", "status", "tags"].forEach((k) => clusterValues(patterns, k).forEach((c) =>
+  ["client", "projectName", "developer", "worker", "place", "status", "tags"].forEach((k) => clusterValues(patterns, k).forEach((c) =>
     out.similar.push({ pid: "", vid: "", field: k, msg: `${FIELD[k].label}: ${c.values.map((x) => `"${x.value}"(${x.n})`).join(" · ")}` })));
   return out;
 }

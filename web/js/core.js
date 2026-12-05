@@ -363,7 +363,13 @@ export function normalizeDoc(p) {
   });
   return p;
 }
-export const markSaved = (doc, r) => { if (r.savedAt) doc.updatedAt = r.savedAt; if (r.rev) doc.rev = r.rev; return normalizeDoc(doc); };
+// 서버가 정한 값(저장 시각 · rev · 만든 날)을 화면 사본에 — 만든 날은 새 시편이면 서버가 찍는다(목차 '이번 달 추가')
+export const markSaved = (doc, r) => {
+  if (r.savedAt) doc.updatedAt = r.savedAt;
+  if (r.rev) doc.rev = r.rev;
+  if (r.createdAt) doc.createdAt = r.createdAt;
+  return normalizeDoc(doc);
+};
 /**
  * 저장이 409(다른 곳에서 먼저 저장)로 막혔을 때 서버가 함께 보낸 최신본으로 화면 사본을 바꾼다.
  * 안 바꾸면 화면이 옛 버전을 들고 있어 새로고침 전까지 같은 시편 저장이 계속 409 가 났다.

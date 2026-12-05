@@ -13,6 +13,8 @@
 import { $, App, apiPut, byId, clone, deriveId, esc, markSaved, remapPid, revOf, toast } from "./core.js";
 import { applySpec, BULK_HINT, csvRows, csvText, scopeVids } from "./bulk-rules.js";
 import { workOf } from "./work.js";
+import { statusChoices } from "./table-rules.js";
+import { valueCounts } from "./facets.js";
 
 let lastPick = -1;          // Shift 범위 선택의 시작점 (지금 보이는 순서 기준)
 
@@ -73,7 +75,8 @@ function plan(spec, hitsOf) {
 /** 일괄 편집 대화상자. hitsOf(pid) = 지금 검색에 걸린 컬러 id 배열(없으면 null) */
 export function openBulkDialog(rerender, hitsOf) {
   if (!App.sel.size) { toast("먼저 시편을 선택하세요"); return; }
-  const statuses = [...new Set(App.patterns.flatMap((p) => (p.variations || []).map((v) => v.status)).filter(Boolean))];
+  const statuses = statusChoices(App.patterns);   // 기본 상태 먼저 — 편집기 · 시편 화면 · 표와 같은 목록
+  const workers = valueCounts(App.patterns, (p) => [(p.work || {}).worker, ...(p.variations || []).map((v) => (v.work || {}).worker)]).map((x) => x.val);
   const projects = [...new Set(App.patterns.map((p) => p.project).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
   let dlg = $("#bulk-dlg");
@@ -93,7 +96,8 @@ export function openBulkDialog(rerender, hitsOf) {
         <label>상태<input name="status" list="bulk-status" placeholder="비우면 그대로">
           <datalist id="bulk-status">${statuses.map((x) => `<option value="${esc(x)}">`).join("")}</datalist></label>
         <label>Rev<input name="rev" placeholder="비우면 그대로"></label>
-        <label>작업자<input name="worker" placeholder="비우면 그대로"></label>
+        <label>작업자<input name="worker" list="bulk-worker" placeholder="비우면 그대로" autocomplete="off">
+          <datalist id="bulk-worker">${workers.map((x) => `<option value="${esc(x)}">`).join("")}</datalist></label>
         <label>양산 일정<input name="sop" placeholder="비우면 그대로"></label>
         <label>태그 추가<input name="tagsAdd" placeholder="쉼표로 구분"></label>
         <label>태그 제거<input name="tagsRemove" placeholder="쉼표로 구분"></label>
@@ -124,8 +128,14 @@ export function openBulkDialog(rerender, hitsOf) {
     const ps = plan(read(), hitsOf);
     const changed = ps.reduce((a, x) => a + x.n, 0);
     const hidden = ps.hidden ? ` · 선택한 ${ps.hidden}개는 지금 목록에 없어 컬러 항목은 빠집니다` : "";
+    // 대표 제안차종을 바꾸면 파일 ID(이미지 폴더 이름)도 따라 바뀐다 — 미리 알리고, 이미 있는 ID 는 막힌다고 보여 준다
+    const moves = ps.map((x) => ({ x, nid: x.doc.project !== x.p.project ? deriveId(x.doc.project, (x.doc.pattern || {}).code) : "" }))
+      .filter((m) => m.nid && m.nid !== m.x.p.id);
+    const clash = moves.filter((m) => byId(m.nid));
+    const ids = moves.length ? ` · 파일 ID ${moves.length}개도 함께 바뀝니다${clash.length
+      ? ` (이미 있는 ID라 못 바꾸는 시편 ${clash.length}개: ${clash.map((m) => m.nid).join(", ")})` : ""}` : "";
     $("#bulk-pv").textContent = ps.length
-      ? `${ps.length}개 시편 · ${changed}칸이 바뀝니다${hidden}`
+      ? `${ps.length}개 시편 · ${changed}칸이 바뀝니다${ids}${hidden}`
       : (ps.hidden
         ? `선택한 ${ps.hidden}개 시편이 지금 목록에 없습니다 — 검색을 지우거나 '모든 컬러'를 고르세요`
         : "바뀌는 칸이 없습니다 (값을 적어 주세요)");

@@ -1,8 +1,20 @@
 /* RDP 시편 아카이브 — 동판 정보 팝오버 */
 import { $, $$, App, apiGet, byId, esc, fmtDate } from "./core.js";
 
+/* ---------------- 동판 DB 정보 (잠깐 기억) ----------------
+ * 배합 탭은 다시 그릴 때마다 도수별 동판의 DB 기록을 보여 준다 — 같은 동판을 매번 묻지 않게 1분 기억한다.
+ * DB 에 없는 동판(새 동판 · 동판 표가 없는 DB)은 null. DB 로 보낸 뒤 바뀌는 것도 1분 뒤에는 다시 묻는다. */
+const plateCache = new Map();   // lot → {at, p: Promise<info|null>}
+const PLATE_TTL = 60000;
+export function plateInfo(lot) {
+  const hit = plateCache.get(lot);
+  if (hit && Date.now() - hit.at < PLATE_TTL) return hit.p;
+  const p = apiGet(`/api/plate/${encodeURIComponent(lot)}`).then((x) => (x && x.ok !== false ? x : null), () => null);
+  plateCache.set(lot, { at: Date.now(), p });
+  return p;
+}
+
 /* ---------------- plate popover ---------------- */
-const plateCache = new Map();
 export async function showPlate(lot, anchor) {
   const pop = $("#plate-pop");
   if (!pop) return;
@@ -17,12 +29,9 @@ export async function showPlate(lot, anchor) {
   const below = r.bottom + 8;
   const top = below + ph > window.innerHeight - 12 ? Math.max(12, r.top - ph - 8) : below;
   pop.style.top = top + "px";
-  let info = plateCache.get(lot);
-  if (!info) {
-    try { info = await apiGet(`/api/plate/${encodeURIComponent(lot)}`); plateCache.set(lot, info); }
-    catch (e) { info = null; }
-  }
-  if (!info || info.ok === false) { pop.innerHTML = '<div class="pp-load">동판 정보가 없습니다</div>'; return; }
+  const info = await plateInfo(lot);
+  if (pop.dataset.lot !== lot) return;          // 기다리는 사이 다른 동판을 눌렀다
+  if (!info) { pop.innerHTML = '<div class="pp-load">동판 정보가 없습니다</div>'; return; }
   const curPid = decodeURIComponent((location.hash.match(/#\/p\/([^/]+)/) || [])[1] || "");
   const rowsMap = new Map();
   (info.usedBy || []).forEach((u) => rowsMap.set(u.id + "|" + (u.layer || ""), { id: u.id, project: u.project, code: u.code, layer: u.layer || "" }));

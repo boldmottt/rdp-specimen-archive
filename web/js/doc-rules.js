@@ -9,6 +9,15 @@
 import { cleanVarWork } from "./work.js";
 import { mixOrder, syncLayerPlates } from "./mix-rules.js";
 
+/**
+ * 쉼표 목록 칸(태그 · 추가 제안차종 · 동판) — 앞뒤 공백을 떼고 빈 것과 겹치는 것은 뺀다(처음 나온 순서).
+ * 편집기 · 시편 화면 바로 고치기 · 표 보기가 같이 쓴다. 배열을 주면 같은 정리만 한다.
+ */
+export function splitList(x) {
+  const xs = Array.isArray(x) ? x : String(x == null ? "" : x).split(",");
+  return [...new Set(xs.map((s) => String(s == null ? "" : s).trim()).filter(Boolean))];
+}
+
 /** 라벨 정리 — 구분(type) 앞뒤 공백, 컬러 라벨의 빈 칸(= 공통값 쓰기)은 키째 지운다 */
 export function tidyLabels(d) {
   const trimType = (lb) => { if (lb && typeof lb.type === "string") lb.type = lb.type.trim(); };
@@ -28,11 +37,16 @@ export function tidyLabels(d) {
  *   · 도수 대표 동판 기억(표시용 — 배합 줄의 동판은 건드리지 않는다)
  *   · 배합: 1도 → 2도 순(같은 도수 안에서는 넣은 순서 그대로)
  *   · 라벨: 위 tidyLabels
+ *   · 쉼표 목록(태그 · 추가 제안차종 · 동판): 빈 것 · 겹치는 것 빼기
  */
 export function prepareDoc(d) {
   if (!d || typeof d !== "object") return d;
+  const pat = d.pattern || {};
+  ["tags", "vehicles"].forEach((k) => { if (Array.isArray(pat[k])) pat[k] = splitList(pat[k]); });
+  if (d.work && Array.isArray(d.work.plate)) d.work.plate = splitList(d.work.plate);
   (d.variations || []).forEach((v) => {
     if (!v || typeof v !== "object") return;
+    if (Array.isArray(v.vehicles)) v.vehicles = splitList(v.vehicles);
     if (v.work) {
       const cleaned = cleanVarWork(v.work, d.work || {});
       if (cleaned) v.work = cleaned; else delete v.work;

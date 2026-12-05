@@ -45,3 +45,15 @@ test("layerNoMissing — 실제로 찍히는 구분(컬러 라벨 우선)에 도
   assert.equal(layerNoMissing({ label: { type: "Padprint Layer 1" }, variations: [{ label: { type: " padprint layer " } }] }), true);
   assert.equal(layerNoMissing({ label: { type: "Padprint Layer" }, variations: [{ label: { type: "" } }] }), true, "빈 덮어쓰기는 공통값을 쓴다");
 });
+
+test("쉼표 목록 — 공백 · 빈 칸 · 겹치는 값 빼기(처음 나온 순서), 저장 전 정리도 같은 규칙", async () => {
+  const { splitList } = await import("../web/js/doc-rules.js");
+  assert.deepEqual(splitList(" 태그01, 새태그,, 태그01 ,새태그 "), ["태그01", "새태그"]);
+  assert.deepEqual(splitList(""), []);
+  assert.deepEqual(splitList(["a", " a", "", null, "b"]), ["a", "b"]);
+  const d = { pattern: { tags: ["우드", "우드 ", "엠보"], vehicles: ["KQ2", "KQ2"] }, work: { plate: ["26_001", "26_001", ""] },
+    variations: [{ id: "v01", vehicles: ["NQ5", " NQ5"] }] };
+  prepareDoc(d);
+  assert.deepEqual([d.pattern.tags, d.pattern.vehicles, d.work.plate, d.variations[0].vehicles],
+    [["우드", "엠보"], ["KQ2"], ["26_001"], ["NQ5"]]);
+});

@@ -5,6 +5,7 @@
  * 작업 정보(장소·작업자)는 컬러가 따로 적은 값이 있으면 그 컬러 값을, 없으면 공통값을 고친다(work.js 규칙).
  * tests/table.test.mjs 가 검사한다.
  */
+import { splitList } from "./doc-rules.js";
 
 const t = (x) => (x == null ? "" : Array.isArray(x) ? x.join(", ") : String(x)).trim();
 
@@ -95,7 +96,7 @@ export function applyCell(doc, vid, key, value) {
   const v = (doc.variations || []).find((x) => x.id === vid);
   if (!v) throw new Error("컬러를 찾지 못했습니다");
   if (c.edit === "tags") {
-    const next = val ? val.split(/\s*,\s*/).filter(Boolean) : [];
+    const next = splitList(val);
     const cur = (doc.pattern || {}).tags || [];
     if (next.join("\u0001") === cur.join("\u0001")) return false;
     doc.pattern.tags = next;
@@ -103,7 +104,13 @@ export function applyCell(doc, vid, key, value) {
   }
   if (c.edit.startsWith("work.")) {
     const k = c.edit.slice(5);
-    if (own(v, k)) { if (t(v.work[k]) === val) return false; v.work[k] = val; return true; }
+    if (own(v, k)) {
+      if (t(v.work[k]) === val) return false;
+      // 비우거나 공통값과 같아지면 컬러 덮어쓰기를 지운다(공통값을 따른다 — 의미 없는 덮어쓰기가 남지 않게)
+      if (val === "" || val === t((doc.work || {})[k])) { delete v.work[k]; if (!Object.keys(v.work).length) delete v.work; }
+      else v.work[k] = val;
+      return true;
+    }
     doc.work = doc.work || {};
     if (t(doc.work[k]) === val) return false;
     doc.work[k] = val;

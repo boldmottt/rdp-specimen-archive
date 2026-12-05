@@ -11,8 +11,9 @@ import { bindTagInput } from "./search.js";
 import { valueCounts, canonical, isNewValue } from "./facets.js";
 import { WORK_VAR_KEYS, WORK_PATTERN_KEYS, overrides } from "./work.js";
 // 저장 전 정리 — 「새 시편」 화면 저장과 같은 규칙(tests/doc-rules.test.mjs)
-import { layerNoMissing, prepareDoc } from "./doc-rules.js";
+import { layerNoMissing, prepareDoc, splitList } from "./doc-rules.js";
 import { startCrop } from "./crop.js";
+import { plateInfo } from "./plates.js";
 // 배합 입력 규칙(다음 배치 이름 · 숫자 읽기 · 중복 표시) — 화면 없이 검사한다(tests/mix-rules.test.mjs)
 import { blankMix, copyMixTo, inkSum, layerNo, mixIssues, mixOrder, nextBatch, normLayer, parseAmount, parseLab } from "./mix-rules.js";
 import { rerender } from "./main.js";
@@ -348,7 +349,7 @@ export function renderDrawer() {
         ${fieldRow("Rev", "variations." + E.vIdx + ".rev", { ph: "0" })}
         ${fieldRow("메모", "variations." + E.vIdx + ".note", { type: "textarea", ph: "2도 톤 미세조정 단계" })}
         <div class="sec-label">이 샘플의 라벨 <span style="font-weight:400;color:#8d9198;font-size:10px">비우면 공통값을 씁니다 (패턴 코드·이름은 공통)</span></div>
-        ${fieldRow("Company", "variations." + E.vIdx + ".label.company", { ph: d.client || "고객사" })}
+        ${fieldRow("회사", "variations." + E.vIdx + ".label.company", { ph: d.client || "비우면 고객" })}
         ${fieldRow("라벨 제안차종", "variations." + E.vIdx + ".label.project", { ph: d.project || "비우면 대표 제안차종", mono: true })}
         ${fieldRow("품목", "variations." + E.vIdx + ".label.item", { ph: d.label.item || "Design Sample" })}
         ${fieldRow("구분", "variations." + E.vIdx + ".label.type", { ph: d.label.type || "Padprint Layer 1" })}
@@ -617,7 +618,7 @@ export function renderDrawer() {
     }
     const last = path[path.length - 1];
     let val = el.value;
-    if (last === "tags" || last === "plate" || last === "vehicles") val = val.split(",").map((s) => s.trim()).filter(Boolean);
+    if (last === "tags" || last === "plate" || last === "vehicles") val = splitList(val);
     // 컬러 라벨은 비우면 키를 지워서 공통 라벨을 쓰게 한다
     if (path[0] === "variations" && path[2] === "label" && val.trim() === "") {
       delete obj[last];
@@ -872,8 +873,9 @@ export function renderDrawer() {
       el.textContent = ""; el.className = "lp-db";
       if (!plate) return;
       try {
-        const info = await apiGet(`/api/plate/${encodeURIComponent(plate)}`);
+        const info = await plateInfo(plate);
         if (el.dataset.dbplate !== plate) return;   // 기다리는 사이 동판이 또 바뀜
+        if (!info) return;                          // DB 에 없는 동판(새 동판 · 동판 표가 없는 DB)
         const map = new Map();
         (info.usedBy || []).forEach((u) => {
           if (!map.has(u.code)) map.set(u.code, new Set());

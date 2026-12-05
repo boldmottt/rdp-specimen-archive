@@ -678,6 +678,7 @@ class CreatedAtTests(Base):
         self.assertEqual(st, 200, r)
         first = self.saved("P-N02")["createdAt"]
         self.assertTrue(first.startswith(time.strftime("%Y-%m-%d")), first)
+        self.assertEqual(r["createdAt"], first)            # 화면 사본도 바로 알 수 있게 응답에 싣는다
         again = self.saved("P-N02")
         again["createdAt"] = "1999-01-01T00:00:00"     # 다시 저장할 때 다른 값을 보내도 처음 값 그대로
         st, r = self.put("P-N02", again, rev=server.doc_rev(again))
