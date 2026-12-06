@@ -36,11 +36,10 @@ export function devInfo(p) {
   const kind = /^[GM]/i.test(t(pat.code)) ? t(pat.code)[0].toUpperCase() : "";
   const dd = /^(\d{4})[-./](\d{1,2})/.exec(t(pat.devDate));
   if (dd) return { year: Number(dd[1]), month: Number(dd[2]), day: null, kind, cat: "", source: "devDate" };
-  const dates = ((p && p.variations) || []).map((v) => t(v.date).replace(/[./]/g, "-")).filter((x) => /^\d{4}-\d{1,2}/.test(x)).sort();
-  if (dates.length) {
-    const [y, mo] = dates[0].split("-");
-    return { year: Number(y), month: Number(mo), day: null, kind, cat: "", source: "date" };
-  }
+  // 숫자로 비교한다 — 글자로 고르면 0을 안 채운 옛 날짜(2025.10.1 · 2025.2.3)에서 10월이 2월보다 이르게 나왔다
+  const dates = ((p && p.variations) || []).map((v) => /^(\d{4})[-./](\d{1,2})/.exec(t(v.date))).filter(Boolean)
+    .map((m) => [Number(m[1]), Number(m[2])]).filter(([, mo]) => mo >= 1 && mo <= 12).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (dates.length) return { year: dates[0][0], month: dates[0][1], day: null, kind, cat: "", source: "date" };
   return { year: null, month: null, day: null, kind, cat: "", source: "" };
 }
 
@@ -86,6 +85,7 @@ const codeKey = (code) => t(code).toUpperCase().replace(/[\s_-]+/g, "");
  */
 export function reportRows(patterns, filter = {}) {
   const by = new Map();
+  const remarks = new Map();      // key → 비고 목록 (합친 글자를 다시 나누지 않고 겹침을 거른다)
   (patterns || []).forEach((p) => {
     const pat = p.pattern || {};
     const key = codeKey(pat.code) || p.id;
@@ -100,7 +100,9 @@ export function reportRows(patterns, filter = {}) {
     r.colors += (p.variations || []).length;
     r.name = r.name || [t(pat.nameKo), t(pat.name) !== r.code ? t(pat.name) : ""].filter(Boolean).join(" · ");
     r.developer = r.developer || t(pat.developer);
-    r.remark = uniq([r.remark, (p.label || {}).remark]).join(" / ");
+    const rm = uniq([...(remarks.get(key) || []), (p.label || {}).remark]);
+    remarks.set(key, rm);
+    r.remark = rm.join(" / ");
     r.vehicles = uniq([...r.vehicles, ...vehiclesOf(p)]);
     if (!r.image) {
       const v = (p.variations || []).find((x) => (x.images || []).length);

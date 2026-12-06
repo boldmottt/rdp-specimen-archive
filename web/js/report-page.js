@@ -217,6 +217,9 @@ export function renderReport() {
   document.body.classList.add("report-mode");
   const opt = reportOptions(App.patterns);
   if (S.year == null || (S.year && !opt.years.includes(S.year))) S.year = opt.years[0] || "";
+  // 그사이 이름을 합치거나 지워 목록에 없는 값은 '전체'로 — 고르는 칸은 '전체'인데 그 값으로 걸러 '없습니다'가 나오지 않게
+  if (S.developer && !opt.developers.includes(S.developer)) S.developer = "";
+  if (S.vehicle && !opt.vehicles.includes(S.vehicle)) S.vehicle = "";
   const sel = (id, label, cur, list, fmt = (x) => x) => `<label>${label}<select id="${id}"><option value="">전체</option>${list.map((x) =>
     `<option value="${esc(x)}"${String(x) === String(cur) ? " selected" : ""}>${esc(fmt(x))}</option>`).join("")}</select></label>`;
   $("#view").innerHTML = `<div class="wrap report-page">

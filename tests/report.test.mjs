@@ -88,3 +88,18 @@ test("vehicleInfo — 대표 · 차종명 · 추가를 한 곳에서 조합한�
   assert.equal(FIELD_LABEL.project, "대표 제안차종");
   assert.equal(FIELD_LABEL.vehicles, "추가 제안차종");
 });
+
+test("가장 이른 작업일은 숫자로 고른다 — 0을 안 채운 옛 날짜에서 10월이 2월보다 앞서지 않게", () => {
+  const p = { pattern: { code: "X1" }, variations: [{ date: "2025.10.1" }, { date: "2025.2.3" }, { date: "" }] };
+  const d = devInfo(p);
+  assert.equal(d.year, 2025);
+  assert.equal(d.month, 2);
+  assert.equal(d.source, "date");
+});
+
+test("같은 코드를 셋 이상 합쳐도 비고가 겹치지 않는다", () => {
+  const ps = ["A", "B", "A"].map((rm, i) => ({ id: `P${i}`, project: `Q${i}`, pattern: { code: "G50101F1" }, label: { remark: rm }, variations: [] }));
+  const rows = reportRows(ps);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].remark, "A / B");
+});

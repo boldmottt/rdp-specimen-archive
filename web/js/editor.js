@@ -242,14 +242,14 @@ function workDateRow() {
   const vars = E.draft.variations || [];
   const v = vars[E.vIdx] || {};
   if (E.workMode === "var") {
-    return `<div class="field-row"><label>작업일자</label>
+    return `<div class="field-row"><label>작업일</label>
         <input type="date" data-k="variations.${E.vIdx}.date" value="${esc(dateInputValue(v.date))}"></div>`;
   }
   const vals = vars.map((x) => dateInputValue(x.date)).filter(Boolean);
   const uniq = Array.from(new Set(vals));
   const same = uniq.length <= 1;
   const shown = same ? (uniq[0] || "") : "";
-  return `<div class="field-row"><label>작업일자</label>
+  return `<div class="field-row"><label>작업일</label>
       <input type="date" id="work-date-all" value="${esc(shown)}" placeholder="${same ? "" : "컬러마다 다름"}"></div>
     <div class="field-note" id="work-date-note">${same
       ? (shown ? `컬러 ${vars.length}개 모두 적용` : "아직 없음 — 넣으면 모든 컬러에 들어갑니다")
@@ -551,13 +551,13 @@ export function renderDrawer() {
       const vars = E.draft.variations || [];
       if (!val) return;   // 비우면 아무것도 바꾸지 않는다
       const uniq = Array.from(new Set(vars.map((x) => dateInputValue(x.date)).filter(Boolean)));
-      if (uniq.length > 1 && !(await confirmDialog({ title: `컬러 ${vars.length}개의 작업일자를 모두 바꿀까요?`, body: `${val} 로 바뀝니다.`, ok: "바꾸기" }))) {
+      if (uniq.length > 1 && !(await confirmDialog({ title: `컬러 ${vars.length}개의 작업일을 모두 바꿀까요?`, body: `${val} 로 바뀝니다.`, ok: "바꾸기" }))) {
         all.value = ""; return;
       }
       vars.forEach((x) => { x.date = val; });
       const note = $("#work-date-note");
       if (note) note.textContent = `컬러 ${vars.length}개 모두 적용`;
-      toast(`작업일자를 컬러 ${vars.length}개에 적용했습니다`);
+      toast(`작업일을 컬러 ${vars.length}개에 적용했습니다`);
     };
   }
   // 베리에이션 탭의 안내 링크 → 작업 섹션 '이 컬러만' 모드로 이동 + 초점

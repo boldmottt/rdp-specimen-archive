@@ -8,7 +8,7 @@
  *
  * 문법 (검색창에 그대로 입력)
  *   #태그           태그가 같은 시편           예) #컬러세미나
- *   @프로젝트        프로젝트가 같은 시편       예) @MQ5
+ *   @차종           대표 제안차종 · 차종명 · 추가 제안차종(이 컬러만 포함) 중 하나가 같은 시편   예) @MQ5
  *   plate:26_015    동판(작업·도수별·배합) 포함
  *   color:E3940     컬러 코드·이름 포함
  *   status:가승인    상태가 같은 베리에이션만 남긴다
@@ -89,10 +89,12 @@ export function parseQuery(raw, opts) {
   return { terms, notText, text: words.join(" "), tagMode };
 }
 
-/** 시편 하나를 부분 문자열로 훑을 때 쓰는 텍스트 (예전 검색과 같은 범위 + 태그·도수 패턴·배합 동판) */
+/** 시편 하나를 부분 문자열로 훑을 때 쓰는 텍스트 (예전 검색과 같은 범위 + 태그·도수 패턴·배합 동판)
+ *  차종은 대표 제안차종 · 차종명 · 추가 제안차종(패턴 · 이 컬러만)을 모두 — 예전에는 추가 제안차종만 찾아지고
+ *  대표 제안차종(HX5)은 일반 검색어로 안 찾아졌다 */
 export function patternHay(p) {
   const a = (p && p.pattern) || {}, w = (p && p.work) || {}, lb = (p && p.label) || {};
-  return [a.code, a.name, a.nameKo, p.projectName, p.client, lb.type,
+  return [a.code, a.name, a.nameKo, p.project, p.projectName, p.client, lb.type,
     (a.tags || []).join(" "), (w.plate || []).join(" "), (a.vehicles || []).join(" "), a.developer,
     (p.variations || []).map((v) => [v.colorName, v.colorCode,
       (v.coating || []).map((c) => c.code).join(" "),

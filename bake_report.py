@@ -50,11 +50,12 @@ def dev_info(doc):
     dd = re.match(r"(\d{4})[-./](\d{1,2})", _s(pat.get("devDate")))
     if dd:
         return {"year": int(dd[1]), "month": int(dd[2]), "day": None, "kind": kind, "cat": "", "source": "devDate"}
-    dates = sorted(x for x in (re.sub(r"[./]", "-", _s(v.get("date"))) for v in doc.get("variations") or [] if isinstance(v, dict))
-                   if re.match(r"\d{4}-\d{1,2}", x))
+    # 숫자로 비교한다 — 글자로 고르면 0을 안 채운 옛 날짜(2025.10.1 · 2025.2.3)에서 10월이 2월보다 이르게 나왔다
+    dates = sorted((int(m[1]), int(m[2])) for m in (re.match(r"(\d{4})[-./](\d{1,2})", _s(v.get("date")))
+                                                   for v in doc.get("variations") or [] if isinstance(v, dict))
+                   if m and 1 <= int(m[2]) <= 12)
     if dates:
-        y, mo = dates[0].split("-")[:2]
-        return {"year": int(y), "month": int(mo), "day": None, "kind": kind, "cat": "", "source": "date"}
+        return {"year": dates[0][0], "month": dates[0][1], "day": None, "kind": kind, "cat": "", "source": "date"}
     return {"year": None, "month": None, "day": None, "kind": kind, "cat": "", "source": ""}
 
 
@@ -82,6 +83,7 @@ def _code_key(code):
 
 def report_rows(docs, flt=None):
     by = {}
+    remarks = {}      # key → 비고 목록 (합친 글자를 다시 나누지 않고 겹침을 거른다)
     for p in docs:
         if not isinstance(p, dict):
             continue
@@ -97,7 +99,8 @@ def report_rows(docs, flt=None):
         r["colors"] += len(p.get("variations") or [])
         r["name"] = r["name"] or " · ".join(x for x in (_s(pat.get("nameKo")), _s(pat.get("name")) if _s(pat.get("name")) != r["code"] else "") if x)
         r["developer"] = r["developer"] or _s(pat.get("developer"))
-        r["remark"] = " / ".join(_uniq([r["remark"], (p.get("label") or {}).get("remark")]))
+        remarks[key] = _uniq(remarks.get(key, []) + [(p.get("label") or {}).get("remark")])
+        r["remark"] = " / ".join(remarks[key])
         r["vehicles"] = _uniq(r["vehicles"] + vehicles_of(p))
         if not r["image"]:
             v = next((x for x in p.get("variations") or [] if isinstance(x, dict) and x.get("images")), None)

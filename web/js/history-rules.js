@@ -4,24 +4,44 @@
  *   서버는 저장할 때마다 바뀌기 전 파일을 _backup 에 남긴다. 화면의 '변경 이력'이 두 버전 사이에
  *   무엇이 바뀌었는지 사람 말로 보여 주려고 비교 규칙을 여기 모은다(tests/history.test.mjs 가 검사).
  *
+ * 칸 이름은 편집기 · 상세 화면과 같게(FIELD_LABEL). 화면에서 고칠 수 있는 칸은 모두 여기서도 비교한다 —
+ * 빠진 칸이 있으면 그 칸만 고친 저장이 '내용 변화 없음'으로 보였다.
+ *
  * 되돌리기: 상세 화면의 '이력' 버튼과 이 파일을 지우면 된다. 데이터는 건드리지 않는다.
  */
+import { FIELD_LABEL } from "./report-rules.js";
 
 const s = (v) => (v == null ? "" : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v)).trim();
 const short = (v) => { const t = s(v); return t ? (t.length > 40 ? t.slice(0, 39) + "…" : t) : "—"; };
 
-const TOP = [["project", "대표 제안차종"], ["projectName", "차종명"], ["client", "고객"]];
-const PATTERN = [["code", "패턴 코드"], ["name", "영문명"], ["nameKo", "한글명"], ["tags", "태그"]];
+/** 도장 컬러 [{code, maker, lot}] → "K-1 회사A 로트1, …" */
+const coatText = (list) => (Array.isArray(list) ? list : []).filter(Boolean)
+  .map((c) => [c.code, c.maker, c.lot].map(s).filter(Boolean).join(" ")).filter(Boolean).join(", ");
+/** 도수별 동판 {1도: P1, 2도: ""} → "1도=P1 · 2도=—" (도수 순서대로 — 키 순서만 달라도 바뀐 것으로 보지 않게) */
+const layerNo = (l) => { const m = /(\d+)/.exec(l); return m ? Number(m[1]) : 0; };
+const platesText = (o) => Object.entries(o && typeof o === "object" ? o : {})
+  .sort((x, y) => layerNo(x[0]) - layerNo(y[0]) || x[0].localeCompare(y[0]))
+  .map(([l, x]) => `${l}=${s(x) || "—"}`).join(" · ");
+/** 실측 LAB {L, a, b} → "50/1/-2" */
+const labText = (x) => (x && typeof x === "object" ? ["L", "a", "b"].map((k) => s(x[k])).join("/") : "");
+
+const TOP = [["project", FIELD_LABEL.project], ["projectName", FIELD_LABEL.projectName], ["client", "고객"]];
+const PATTERN = [["code", "패턴 코드"], ["name", "패턴명(영문)"], ["nameKo", "한글명"], ["tags", "태그"],
+  ["vehicles", FIELD_LABEL.vehicles], ["developer", FIELD_LABEL.developer], ["devDate", "개발 시점"]];
 const LABEL = [["item", "품목"], ["type", "구분"], ["supplier", "공급사"], ["company", "고객사(라벨)"], ["remark", "비고"]];
 const WORK = [["place", "작업 장소"], ["worker", "작업자"], ["machine", "설비"], ["plate", "동판"], ["emboss", "엠보"],
   ["pad", "패드"], ["sop", "양산 일정"], ["volume", "생산 수량"]];
-const VAR = [["colorName", "컬러명"], ["colorCode", "컬러코드"], ["status", "상태"], ["date", "작업일"], ["rev", "Rev"], ["note", "메모"]];
+const VAR = [["colorName", "컬러명"], ["colorCode", "컬러코드"], ["status", "상태"], ["date", "작업일"], ["rev", "Rev"], ["note", "메모"],
+  ["vehicles", `${FIELD_LABEL.vehicles}(이 컬러만)`], ["coating", "도장 컬러", coatText], ["rating", "별점"], ["layerPlates", "도수별 동판", platesText]];
 const MIX_NUM = [["mattingPct", "소광제%"], ["mattingG", "소광제g"], ["thinnerPct", "신나%"], ["thinnerG", "신나g"],
   ["hardenerPct", "경화제%"], ["hardenerG", "경화제g"]];
 
+/** list: [키, 이름, 보이는 글자로 바꾸기(없으면 s)] — 바꾼 글자끼리 비교해서 보이는 것과 '바뀜'이 늘 맞는다 */
 function fields(out, prefix, a, b, list) {
-  list.forEach(([k, label]) => {
-    if (s((a || {})[k]) !== s((b || {})[k])) out.push(`${prefix}${label}: ${short((a || {})[k])} → ${short((b || {})[k])}`);
+  list.forEach(([k, label, fmt]) => {
+    const f = fmt || s;
+    const x = f((a || {})[k]), y = f((b || {})[k]);
+    if (x !== y) out.push(`${prefix}${label}: ${short(x)} → ${short(y)}`);
   });
 }
 
@@ -36,7 +56,9 @@ function mixChanged(a, b) {
   for (const [k, label] of MIX_NUM) if (s(a[k]) !== s(b[k])) return label;
   if (s(a.result) !== s(b.result)) return "결과";
   if (!!a.isReference !== !!b.isReference) return "기준 배합";
+  if (labText(a.labSci) !== labText(b.labSci) || labText(a.labSce) !== labText(b.labSce)) return "실측 LAB";
   if (s(a.change) !== s(b.change) || s(a.note) !== s(b.note)) return "메모";
+  if (s(a.date) !== s(b.date)) return "만든 날";
   return "";
 }
 
@@ -63,7 +85,7 @@ export function docChanges(older, newer) {
     fields(out, p, v1, v2, VAR);
     fields(out, p + "라벨 ", v1.label, v2.label, LABEL);
     fields(out, p, v1.work, v2.work, WORK.filter(([k]) => ["place", "worker", "machine", "volume"].includes(k)));
-    if (s(v1.layerPlates) !== s(v2.layerPlates)) out.push(`${p}도수별 동판 변경`);
+    if (!!v1.flag !== !!v2.flag) out.push(`${p}깃발 ${v2.flag ? "꽂음" : "뺌"}`);
     const i1 = (v1.images || []).length, i2 = (v2.images || []).length;
     if (i1 !== i2) out.push(`${p}사진 ${i1} → ${i2}장`);
     else if (s(v1.images) !== s(v2.images)) out.push(`${p}사진 순서·교체`);

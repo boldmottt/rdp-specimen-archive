@@ -64,3 +64,13 @@ test("작성 중인 초안에 채우기 — 적어 둔 컬러명·태그·사진
   assert.equal(draftHasContent({ pattern: { code: "" }, variations: [{ colorName: "", images: [], mixes: [] }] }), false);
   assert.equal(draftHasContent(null), false);
 });
+
+test("draftHasContent — 대표 제안차종 · 고객 · 개발 담당자만 적어 둔 초안도 내용으로 본다", async () => {
+  const { draftHasContent } = await import("../web/js/worklog-draft.js");
+  const blank = () => ({ project: "", client: "", pattern: { code: "", tags: [] }, variations: [{ id: "v01", images: [], mixes: [] }] });
+  assert.equal(draftHasContent(blank()), false);
+  assert.equal(draftHasContent({ ...blank(), project: "HX5" }), true);
+  assert.equal(draftHasContent({ ...blank(), client: "고객사" }), true);
+  assert.equal(draftHasContent({ ...blank(), pattern: { code: "", developer: "담당자A" } }), true);
+  assert.equal(draftHasContent({ ...blank(), pattern: { code: "", vehicles: ["NQ5"] } }), true);
+});

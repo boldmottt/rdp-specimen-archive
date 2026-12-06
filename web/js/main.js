@@ -1,5 +1,5 @@
 /* RDP 시편 아카이브 — 라우터 · 부팅 (진입점) */
-import { $, $$, App, apiGet, esc, loadLS, normalizeDoc, saveSmart, toast } from "./core.js";
+import { $, $$, App, apiGet, clearNewPhotos, esc, loadLS, normalizeDoc, saveSmart, toast } from "./core.js";
 import { renderCatalog, saveNewPattern } from "./catalog.js";
 import { setShow, paintShowSeg } from "./showroom.js";
 import { loadInkCatalog, renderDetail } from "./detail.js";
@@ -10,7 +10,8 @@ import { renderCompare } from "./compare-page.js";
 import { renderTidy } from "./tidy-page.js";
 import { renderReport } from "./report-page.js";
 import { E, closeEditor, newDoc, openEditor, renderDrawer, saveDraft, syncTabs } from "./editor.js";
-import { bindCrop } from "./crop.js";
+import { bindCrop, closeCrop } from "./crop.js";
+import { draftHasContent } from "./worklog-draft.js";
 
 /* ---------------- router ---------------- */
 // 목차 스크롤 위치 — 상세를 보고 [← 목차]·Esc로 돌아오면 보던 자리로 (전에는 맨 위로 튕겼다)
@@ -27,7 +28,7 @@ export function rerender() {
   searchNav = false;
   document.body.classList.remove("board-mode");   // 컬러 보드 전용 인쇄 규칙은 이 화면에서만
   document.body.classList.remove("compare-mode");  // 비교 화면 인쇄 규칙(가로)도 그 화면에서만
-  document.body.classList.remove("report-mode");   // 개발 실적 보고서 인쇄 규칙(A4 가로)도 그 화면에서만
+  document.body.classList.remove("report-mode");   // 개발 실적 보고서 인쇄 규칙(A4 세로)도 그 화면에서만
   document.body.classList.remove("show-mode");     // 연출 보기는 목차에서만 (renderCatalog 가 다시 켠다)
   const nav = $("#navhome");
   if (nav) nav.style.display = h ? "" : "none";
@@ -79,7 +80,19 @@ async function boot() {
     else { renderCatalog(); window.scrollTo(0, 0); }
   }));
   $("#cartbtn").onclick = () => (location.hash = "#/proposal");
-  $("#newbtn").onclick = () => { App.newDraft = newDoc(); location.hash = "#/new"; };
+  // [새 시편] — 작성하다 만 초안(적은 칸 · 담아 둔 사진)이 있으면 이어서 연다. 예전에는 초안만 말없이 새로 만들고
+  //   담아 둔 사진은 남겨, 적던 내용이 사라지거나 이전 사진이 새 시편에 따라왔다. 처음부터 하려면 그 화면의 [취소].
+  $("#newbtn").onclick = () => {
+    if (App.newDraft && (draftHasContent(App.newDraft) || (App.newPhotos || []).length)) {
+      const was = location.hash === "#/new";
+      location.hash = "#/new";
+      toast(was ? "작성 중인 새 시편이에요 — 처음부터 하려면 [취소]를 누르세요" : "작성하던 새 시편을 이어서 열었어요 — 처음부터 하려면 [취소]를 누르세요", 3500);
+      return;
+    }
+    clearNewPhotos();
+    App.newDraft = newDoc();
+    location.hash = "#/new";
+  };
   // 서랍을 닫으면 '새 시편' 화면은 초안(App.newDraft)으로 다시 그린다 — 방금 채운 사진·배합이 보이게
   const closeAndRefresh = async () => {
     await closeEditor();
@@ -175,7 +188,7 @@ async function boot() {
     if (e.key === "Escape") {
       // Esc는 '지금 하던 것 취소'다 — 인라인 편집·대화상자가 이미 처리했거나 입력 중이면 목차로 나가지 않는다
       if (e.defaultPrevented) return;
-      if ($("#crop-modal").classList.contains("on")) return $("#crop-modal").classList.remove("on");
+      if ($("#crop-modal").classList.contains("on")) return closeCrop();
       if (document.querySelector("dialog[open]")) return;   // 배합 미리보기·확정 저장 대화상자는 스스로 닫힌다
       if ($("#drawer").classList.contains("on")) {
         // 확인 대화상자가 이 Esc 를 받아 바로 닫히지 않게 다음 차례에 연다 (전에는 고친 뒤 Esc 를 눌러도 아무 일도 없었다)

@@ -1448,18 +1448,21 @@ def _wl_values(index, w, b, seen=()):
 
 
 def mix_worklog_check(doc) -> dict:
-    """{available, checked, mismatches:[{vid, layer, batch, plate, file, date, diffs:[{name, archive, worklog}]}]}"""
+    """{available, checked, checkedBy:{vid: n}, mismatches:[{vid, layer, batch, plate, file, date, diffs:[{name, archive, worklog}]}]}
+    checked 는 시편 전체, checkedBy 는 컬러마다 대조한 배치 수 — 상세 화면은 그 컬러 수만 보인다
+    (예전에는 전체 수를 보여, 배합이 없는 컬러에도 '같은 배치 3건 값이 일치'라고 나왔다)."""
     folder = pccs_api.worklog_dir(CFG)
     if not os.path.isdir(folder) or not pccs_api.worklog.yaml_available():
-        return {"available": False, "checked": 0, "mismatches": []}
+        return {"available": False, "checked": 0, "checkedBy": {}, "mismatches": []}
     index = pccs_api.get_index(folder)
     registry = ink_registry()
     canon = lambda n: registry.resolve(n)   # noqa: E731 — MT·800MT 처럼 별칭이 달라도 같은 잉크
     plates = [str(x).strip() for x in ((doc.get("work") or {}).get("plate") or []) if str(x).strip()]
-    checked, out = 0, []
+    checked, out, by_vid = 0, [], {}
     for v in doc.get("variations") or []:
         if not isinstance(v, dict):
             continue
+        vid = str(v.get("id") or "")
         for m in v.get("mixes") or []:
             if not isinstance(m, dict) or not str(m.get("batch") or "").strip():
                 continue
@@ -1479,6 +1482,7 @@ def mix_worklog_check(doc) -> dict:
             if not found:
                 continue
             checked += 1
+            by_vid[vid] = by_vid.get(vid, 0) + 1
             w, vals = found
             diffs = []
             a_inks, w_inks = {}, {}
@@ -1502,7 +1506,7 @@ def mix_worklog_check(doc) -> dict:
             if diffs:
                 out.append({"vid": v.get("id"), "layer": layer, "batch": key[2], "plate": lot,
                             "file": w.name, "date": w.date, "diffs": diffs})
-    return {"available": True, "checked": checked, "mismatches": out}
+    return {"available": True, "checked": checked, "checkedBy": by_vid, "mismatches": out}
 
 
 # ---------------------------------------------------------------- 작업일지 → 새 시편 초안
@@ -3689,7 +3693,7 @@ if __name__ == "__main__":
         # (2) 다른 프로그램이 잡고 있으면 포트를 밀지 않고 멈춘다
         print(f"[!] {PORT} 포트를 다른 프로그램이 쓰고 있습니다.")
         print(f"    확인:  lsof -nP -iTCP:{PORT} -sTCP:LISTEN")
-        print(f"    정리:  kill <PID>     (또는 --port 로 다른 번호 지정)")
+        print("    정리:  kill <PID>     (또는 --port 로 다른 번호 지정)")
         sys.exit(1)
 
     others = other_servers()

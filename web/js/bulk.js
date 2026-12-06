@@ -48,7 +48,7 @@ export function selectionBarHTML() {
     `<button class="tool" id="bulk-open">일괄 편집</button>` +
     `<button class="tool" id="sel-compare" title="고른 시편의 컬러를 나란히 (최대 4개)">나란히 비교</button>` +
     `<button class="tool" id="sel-clear">선택 해제</button>` +
-    `<span class="selhint">Shift 로 범위 · Cmd/Ctrl 로 하나씩</span></div>`;
+    `<span class="selhint">✓ 누를 때마다 넣고 빼기 · Shift+클릭으로 범위</span></div>`;
 }
 
 
@@ -125,9 +125,14 @@ export function openBulkDialog(rerender, hitsOf) {
   });
 
   const pv = () => {
-    const ps = plan(read(), hitsOf);
+    const spec = read();
+    const ps = plan(spec, hitsOf);
     const changed = ps.reduce((a, x) => a + x.n, 0);
     const hidden = ps.hidden ? ` · 선택한 ${ps.hidden}개는 지금 목록에 없어 컬러 항목은 빠집니다` : "";
+    // 작업자는 시편 공통값을 바꾼다 — 작업자를 따로 적은 컬러는 그 값이 먼저라 그대로 보인다(work.js workOf). 미리 알린다
+    const own = spec.worker ? [...App.sel].map(byId).filter(Boolean)
+      .reduce((a, p) => a + (p.variations || []).filter((v) => { const w = String(((v && v.work) || {}).worker || "").trim(); return w && w !== spec.worker; }).length, 0) : 0;
+    const ownNote = own ? ` · 작업자를 따로 적은 컬러 ${own}개는 그 값이 그대로 보입니다(컬러 값이 먼저 — 시편 화면에서 고칩니다)` : "";
     // 대표 제안차종을 바꾸면 파일 ID(이미지 폴더 이름)도 따라 바뀐다 — 미리 알리고, 이미 있는 ID 는 막힌다고 보여 준다
     const moves = ps.map((x) => ({ x, nid: x.doc.project !== x.p.project ? deriveId(x.doc.project, (x.doc.pattern || {}).code) : "" }))
       .filter((m) => m.nid && m.nid !== m.x.p.id);
@@ -135,7 +140,7 @@ export function openBulkDialog(rerender, hitsOf) {
     const ids = moves.length ? ` · 파일 ID ${moves.length}개도 함께 바뀝니다${clash.length
       ? ` (이미 있는 ID라 못 바꾸는 시편 ${clash.length}개: ${clash.map((m) => m.nid).join(", ")})` : ""}` : "";
     $("#bulk-pv").textContent = ps.length
-      ? `${ps.length}개 시편 · ${changed}칸이 바뀝니다${ids}${hidden}`
+      ? `${ps.length}개 시편 · ${changed}칸이 바뀝니다${ids}${hidden}${ownNote}`
       : (ps.hidden
         ? `선택한 ${ps.hidden}개 시편이 지금 목록에 없습니다 — 검색을 지우거나 '모든 컬러'를 고르세요`
         : "바뀌는 칸이 없습니다 (값을 적어 주세요)");

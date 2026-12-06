@@ -102,6 +102,7 @@ export function moveColorTo(cart, pid, vid, index) {
 export function sortPatterns(cart, keyOf) {
   const g = groupOrder(cart);
   const keyed = g.map((grp, i) => ({ grp, i, k: String(keyOf ? keyOf(grp.pid) : grp.pid) }));
-  keyed.sort((a, b) => a.k.localeCompare(b.k, "ko") || a.i - b.i);   // 같은 키는 원래 순서 유지
+  // 숫자는 숫자로(W2 → W10, 표 보기·목차와 같은 규칙), 같은 키는 원래 순서 유지
+  keyed.sort((a, b) => a.k.localeCompare(b.k, "ko", { numeric: true }) || a.i - b.i);
   return flatten(keyed.map((x) => x.grp));
 }

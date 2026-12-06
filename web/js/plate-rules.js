@@ -11,16 +11,18 @@
 
 const t = (x) => String(x == null ? "" : x).trim();
 
-/** 아카이브에서 lot → [{pid, project, code, layers:[], colors:[]}] */
+/** 아카이브에서 lot → [{pid, vid, project, code, layers:[], colors:[]}]
+ *  vid 는 그 동판을 쓰는 첫 컬러(공통 동판만 쓰면 빈 값) — 동판 대장에서 누르면 그 컬러로 연다 */
 export function archivePlateUse(patterns, colorName) {
   const out = new Map();
-  const use = (lot, p, layer, color) => {
+  const use = (lot, p, layer, color, vid) => {
     lot = t(lot);
     if (!lot) return;
     if (!out.has(lot)) out.set(lot, new Map());
     const m = out.get(lot);
-    if (!m.has(p.id)) m.set(p.id, { pid: p.id, project: t(p.project), code: t((p.pattern || {}).code), layers: new Set(), colors: new Set() });
+    if (!m.has(p.id)) m.set(p.id, { pid: p.id, vid: "", project: t(p.project), code: t((p.pattern || {}).code), layers: new Set(), colors: new Set() });
     const e = m.get(p.id);
+    if (vid && !e.vid) e.vid = vid;
     if (layer) e.layers.add(t(layer));
     if (color) e.colors.add(color);
   };
@@ -28,8 +30,8 @@ export function archivePlateUse(patterns, colorName) {
     ((p.work || {}).plate || []).forEach((lot) => use(lot, p, "", ""));
     (p.variations || []).forEach((v) => {
       const nm = colorName ? colorName(v) : t(v.colorName || v.colorCode || v.id);
-      Object.entries(v.layerPlates || {}).forEach(([layer, lot]) => use(lot, p, layer, nm));
-      (v.mixes || []).forEach((mx) => { if (mx && mx.plate) use(mx.plate, p, mx.layer, nm); });
+      Object.entries(v.layerPlates || {}).forEach(([layer, lot]) => use(lot, p, layer, nm, v.id));
+      (v.mixes || []).forEach((mx) => { if (mx && mx.plate) use(mx.plate, p, mx.layer, nm, v.id); });
     });
   });
   const res = new Map();

@@ -1,5 +1,5 @@
 /* RDP 시편 아카이브 — 시편 상세 · 배합표 · 예상색 */
-import { $, $$, App, apiGet, apiPost, apiPut, byId, clearNewPhotos, clone, confirmDialog, dash, deriveId, esc, fmtDate, html, imgUrl, inCart, layers, paintDots, raw, RESULT_LABEL, revOf, saveLS, toast, toggleCart, todayLocal, vName, varOf } from "./core.js";
+import { $, $$, App, adoptServerCopy, apiGet, apiPost, apiPut, byId, clearNewPhotos, clone, confirmDialog, dash, deriveId, esc, fmtDate, html, imgUrl, inCart, layers, markSaved, paintDots, raw, RESULT_LABEL, revOf, saveLS, toast, toggleCart, todayLocal, vName, varOf } from "./core.js";
 import { inlineSave, inlineSettled, startInline } from "./inline.js";
 import { focusMissingRequired, saveNewPattern } from "./catalog.js";
 import { showPlate } from "./plates.js";
@@ -411,7 +411,7 @@ export function renderDetail(pid, vid, override) {
           </section>
           <section class="sec"><h3>작업 정보</h3>
             <dl class="kv">
-              <dt>작업일자</dt><dd data-f="v.date" data-tip="이 샘플의 작업일 — 라벨 Date(Rev)·편집기 작업일과 같은 값">${esc(v && v.date ? fmtDate(v.date) : "—")}</dd>
+              <dt>작업일</dt><dd data-f="v.date" data-tip="이 샘플의 작업일 — 라벨 Date(Rev)·편집기 작업일과 같은 값">${esc(v && v.date ? fmtDate(v.date) : "—")}</dd>
               ${[["작업 장소", "place"], ["작업자", "worker"], ["설비", "machine"], ["생산 수량", "volume"]].map(([label, key]) => {
                 // 컬러가 덮어쓴 값이면 「컬러」 배지 + 공통값을 title 로. 클릭하면 그 자리(컬러 값)를 고친다.
                 const src = workSource(p, v, key);
@@ -500,41 +500,60 @@ export function renderDetail(pid, vid, override) {
     };
 
     // 이미 있는 시편이면 그 시편에 사진만 붙인다 (새 시편을 또 만들지 않는다)
-    const attachToExisting = async (pidTarget, file) => {
+    //   파일명에서 읽은 컬러코드·컬러명과 같은 컬러가 있으면 그 컬러에, 없으면 첫 컬러에 붙인다.
+    //   사본에 붙여 저장하고, 저장이 되면 서버의 새 버전(rev)을 받아 화면 사본을 바꾼다
+    //   (예전에는 화면 사본을 직접 고치고 새 버전을 받지 않아, 바로 그 시편을 고치면 '먼저 저장됨' 충돌이 났다)
+    const attachToExisting = async (pidTarget, file, parsed) => {
       const target = byId(pidTarget);
       if (!target) return false;
-      const tv = (target.variations || [])[0];
+      const vs = target.variations || [];
+      const up = (x) => String(x == null ? "" : x).trim().toUpperCase();
+      const byCode = parsed && parsed.colorCode ? vs.findIndex((x) => up(x.colorCode) === up(parsed.colorCode)) : -1;
+      const byName = parsed && parsed.colorName ? vs.findIndex((x) => String(x.colorName || "").trim() === parsed.colorName) : -1;
+      const vi = byCode >= 0 ? byCode : byName >= 0 ? byName : 0;
+      const tv = vs[vi];
       if (!tv) return false;
       const ok = await confirmDialog({
         title: "이미 있는 시편입니다",
-        body: `${target.pattern.code} — 이 시편에 사진을 추가할까요?\n(취소하면 새 시편으로 등록합니다)`,
-        ok: "이 시편에 추가",
+        body: `${target.pattern.code} · ${vName(tv)} — 이 컬러에 사진을 추가할까요?\n(취소하면 새 시편으로 등록합니다)`,
+        ok: "이 컬러에 추가",
       });
       if (!ok) return false;
+      const draft = clone(target);
+      delete draft._file; delete draft._mtime;
       const nextSlot = ((tv.images || []).length) + 1;   // 기존 사진은 그대로 두고 뒤에 붙인다
-      startCropForDraft(target, 0, file, { slot: nextSlot }, async () => {
+      startCropForDraft(draft, vi, file, { slot: nextSlot }, async () => {
           savelsSafe();
+          const payload = {};
+          Object.keys(draft).forEach((k) => { if (!k.startsWith("_")) payload[k] = draft[k]; });
           try {
-            await apiPut(`/api/patterns/${encodeURIComponent(target.id)}`, target, revOf(target));
-          } catch (e) { toast("저장 실패: " + e.message); return; }
-          toast("사진을 추가했습니다");
+            const r = await apiPut(`/api/patterns/${encodeURIComponent(target.id)}`, payload, revOf(target));
+            const saved = markSaved(draft, r);
+            saved._mtime = Date.now();
+            const i = App.patterns.findIndex((x) => x.id === target.id);
+            if (i >= 0) App.patterns[i] = saved;
+          } catch (e) {
+            if (e.status === 409) { adoptServerCopy(e); toast("다른 곳에서 먼저 저장되어 최신 내용으로 바꿨어요 — 사진을 다시 넣어 주세요", 3500); }
+            else toast("저장 실패: " + e.message);
+            return;
+          }
+          toast(`사진을 추가했습니다 — ${vName(tv)}`);
           location.hash = `#/p/${encodeURIComponent(target.id)}/${encodeURIComponent(tv.id)}`;
       });
       return true;
     };
     const savelsSafe = () => { try { saveLS(); } catch (e) {} };
 
+    // 자르기 창은 한 번에 한 장이다 — 예전에는 여러 장을 한꺼번에 끌어 놓으면 창이 마지막 장으로 바뀌어
+    // 앞의 사진이 조용히 사라졌다 → 첫 장만 열고, 나머지는 다시 넣으라고 알린다
     const intake = async (files) => {
       const list = Array.from(files || []);
       if (!list.length) return;
-      for (const f of list) {
-        const parsed = parsePhotoName(f.name, App.patterns);
-        if (parsed.matchId) {
-          const went = await attachToExisting(parsed.matchId, f);
-          if (went) continue;             // 기존 시편에 붙였으면 다음 파일로
-        }
-        stagePhoto(f, parsed);
-      }
+      const f = list[0];
+      if (list.length > 1) toast(`사진은 한 장씩 넣어요 — 첫 장(${f.name})만 열었어요. 나머지는 자르기를 마친 뒤 다시 넣어 주세요`, 4500);
+      const parsed = parsePhotoName(f.name, App.patterns);
+      if (parsed.matchId && await attachToExisting(parsed.matchId, f, parsed)) return;   // 기존 시편에 붙였으면 끝
+      stagePhoto(f, parsed);
     };
 
     const pickImg = () => $("#newimgfile")?.click();

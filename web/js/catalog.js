@@ -19,6 +19,7 @@ import { workOf } from "./work.js";
 import { layerNoMissing, prepareDoc } from "./doc-rules.js";
 // 연출 보기(테이블 위 샘플 묶음) — 같은 목록·같은 거르기, 보여 주는 방식만 다르다
 import { SHOW, showHTML, showToolsHTML, showHintHTML, bindShow } from "./showroom.js";
+const nat = (a, b) => String(a == null ? "" : a).localeCompare(String(b == null ? "" : b), "ko", { numeric: true });
 
 /* ---------------- catalog ---------------- */
 /* 검색 결과: 지금 조건에 남은 시편 목록. 동시에 HITS 에 "패턴별로 남은 컬러 id" 를 채운다.
@@ -50,7 +51,8 @@ function filtered() {
     list.forEach((p) => { const b = bestVar(p.id, HITS.get(p.id), App.de); if (b) BEST.set(p.id, b); });
   }
   return list.sort((a, b) => {
-    if (sortMode === "code") return (a.project + a.pattern.code).localeCompare(b.project + b.pattern.code);
+    // 코드순: 대표 제안차종 → 패턴 코드, 숫자는 숫자로(W2 → W10 — 표 보기·제안서 정렬과 같은 규칙)
+    if (sortMode === "code") return nat(a.project, b.project) || nat(a.pattern.code, b.pattern.code);
     // 색 가까운 순: 그 카드에서 '검색에 걸린 컬러' 중 기준색과 가장 가까운 ΔE 로 줄 세운다
     if (sortMode === "color" && App.de) {
       // 카드에 보여 줄 컬러(bestVar)와 같은 값으로 줄을 세운다 — 표시와 순서가 어긋나지 않게
@@ -249,7 +251,7 @@ function cardHTML(p) {
   const sel = App.sel.has(p.id);
   return String(html`<article class="card${picked ? " picked" : ""}${sel ? " sel" : ""}" data-pid="${p.id}" data-base="${v ? v.id : ""}">
       <button class="pick${sel ? " on" : ""}" data-pick="${p.id}" aria-pressed="${sel ? "true" : "false"}"
-        title="선택 (Shift 범위 · Cmd/Ctrl 하나씩)">✓</button>
+        title="선택 (누를 때마다 넣고 빼기 · Shift+클릭으로 범위)">✓</button>
       <a class="media" href="${href}" aria-label="${alt} 상세 보기">
         ${cardMedia(p, v)}
         ${p.project && App.project === "all" ? html`<div class="badge">${p.project}</div>` : ""}

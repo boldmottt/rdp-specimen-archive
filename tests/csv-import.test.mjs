@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseCsv, buildImport, normDate, normMonth, parsePlates, TEMPLATE_HEAD, TEMPLATE_ROW } from "../web/js/csv-import.js";
-import { csvRows, csvText } from "../web/js/bulk-rules.js";
+import { CSV_HEAD, csvRows, csvText } from "../web/js/bulk-rules.js";
 import { workOf } from "../web/js/work.js";
 
 const deriveId = (p, c) => `${p}-${c}`.replace(/[^\w.-]+/g, "-").replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
@@ -49,6 +49,21 @@ test("이미 있는 시편 — 새 컬러만 더하고 있는 컬러는 건너�
   assert.deepEqual(p.skipped, [{ line: 2, color: "k-1" }]);
   assert.deepEqual(p.add.map((v) => v.id), ["v04"], "기존 번호·nextVarSeq 다음부터");
   assert.equal(p.nextVarSeq, 5);
+});
+
+test("이미 있는 시편 — 도수 없이 적은 새 동판은 버려지는 대신 알린다(도수별 동판은 그 컬러에 들어간다)", () => {
+  const ex = [{ id: "P-W01", project: "P", pattern: { code: "W01" }, work: { plate: ["26_001"] }, nextVarSeq: 2, variations: [{ id: "v01", colorCode: "K-1" }] }];
+  const r = buildImport(parseCsv("대표 제안차종,패턴코드,컬러코드,동판\nP,W01,K-2,26_001\nP,W01,K-3,26_009\nP,W01,K-4,1도=26_010"), ex, opt);
+  assert.deepEqual(r.plans[0].add.map((v) => v.layerPlates || null), [null, null, { "1도": "26_010" }]);
+  assert.deepEqual(r.warnings.map((w) => w.line), [3], "공통 목록에 이미 있는 동판(26_001)은 알릴 것 없음");
+  assert.match(r.warnings[0].msg, /^동판 26_009: .*1도=26_009/);
+});
+
+test("컬러 메모 — 내보내기 머리줄은 화면과 같은 '메모', 예전 파일의 '비고'도 메모로 읽는다", () => {
+  assert.ok(CSV_HEAD.includes("메모") && !CSV_HEAD.includes("비고"), "화면의 '비고'는 라벨 비고 — 컬러 메모와 헷갈리지 않게");
+  const r = buildImport(parseCsv("대표 제안차종,패턴코드,컬러코드,비고\nP,W01,K-1,옛 메모"), [], opt);
+  assert.equal(r.plans[0].add[0].note, "옛 메모");
+  assert.deepEqual(r.unknown, []);
 });
 
 test("줄별 오류 — 필수 칸·컬러 없음·날짜·파일 안 중복·머리줄", () => {

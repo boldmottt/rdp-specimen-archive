@@ -43,7 +43,7 @@ const COLS = {
   colorCode: ["컬러코드", "컬러 코드", "colorcode"], colorName: ["컬러명", "컬러 이름", "colorname"],
   colorVehicles: ["추가 제안차종(이 컬러만)", "이 컬러만"],
   status: ["상태", "status"], date: ["작업일", "작업일자", "date"], rev: ["rev"], plates: ["동판(도수별)", "동판", "plate"],
-  note: ["비고", "메모", "note"], place: ["작업장소", "작업 장소"], worker: ["작업자"],
+  note: ["메모", "비고", "note"], place: ["작업장소", "작업 장소"], worker: ["작업자"],   // '비고'는 예전 내보내기 머리줄(컬러 메모)
   machine: ["설비"], volume: ["수량", "생산 수량", "생산수량"], emboss: ["엠보"], pad: ["패드"], sop: ["양산 일정", "양산일정"],
   item: ["품목"], type: ["구분"], supplier: ["공급사"],
 };
@@ -184,6 +184,13 @@ export function buildImport(rows, patterns, opt) {
       if (dup) { plan.skipped.push({ line, color: o.colorCode || o.colorName }); return; }
       const pl = parsePlates(o.plates);
       pl.plates.concat(Object.values(pl.layerPlates)).forEach((x) => { if (x && !plates.includes(x)) plates.push(x); });
+      if (existing) {
+        // 도수 없이 적은 동판은 시편 공통 동판 목록(work.plate)에 들어갈 값 — 이미 있는 시편은 패턴 정보를 바꾸지 않으므로
+        // 목록에 없는 동판이면 조용히 버리지 말고 알린다(도수별로 적으면 이 컬러의 도수별 동판으로 들어간다)
+        const have = new Set([].concat((existing.work || {}).plate || []).map((x) => clean(x)));
+        const lost = pl.plates.filter((x) => !have.has(x));
+        if (lost.length) warnings.push({ line, msg: `동판 ${lost.join(", ")}: 이미 있는 시편의 공통 동판 목록은 바꾸지 않습니다 — 이 컬러에 넣으려면 도수별로 적어 주세요 (예: 1도=${lost[0]})` });
+      }
       seq += 1;
       const v = { id: "v" + String(seq).padStart(2, "0"), colorName: o.colorName || "", colorCode: o.colorCode || "", coating: [],
         status: o.status || "", date: o.date || "", images: [], mixes: [], note: o.note || "" };

@@ -5,8 +5,13 @@
  * 같은 함수를 화면 데이터(미리보기)와 저장 직전 문서(saveMany 의 mutate) 양쪽에 써서 미리보기 = 저장 결과가 된다.
  * tests/tidy.test.mjs 가 검사한다.
  */
+import { STATUS_ORDER } from "./table-rules.js";
 
 const t = (x) => (x == null ? "" : String(x));
+
+/** 기본 상태 목록(STATUS_ORDER)에 없는 상태인가(빈 값은 아님) — 승인 집계에 들지 않고 상태 순 정렬에서 뒤로 간다.
+ *  칸반에서 일부러 만든 상태일 수도 있어 막지 않고 알리기만 한다(예전 고객 반응 반영이 쓴 '채택' 같은 값을 찾는 데 쓴다). */
+export const oddStatus = (x) => { const v = t(x).trim(); return !!v && !STATUS_ORDER.includes(v); };
 
 /** 고칠 수 있는 글자 칸 */
 export const FIELDS = [
@@ -170,7 +175,7 @@ const tidySpace = (s) => s.replace(/\s+/g, " ").trim();
 
 /**
  * 점검 항목. query 가 있으면 목차 검색으로 그 컬러들을 바로 볼 수 있다.
- * level: 'fix' 바로 고칠 수 있음 · 'warn' 확인 필요 · 'info' 채우면 좋음
+ * level: 'fix' 바로 고칠 수 있음 · 'warn' 확인 필요 · 'info' 참고(빈 칸 채우기 · 기본 목록 밖 상태)
  */
 export const CHECKS = [
   { key: "space", label: "앞뒤·겹친 공백", level: "fix", desc: "검색·묶기에서 다른 값으로 갈라집니다 — [공백 정리]로 한 번에 고칩니다" },
@@ -178,6 +183,7 @@ export const CHECKS = [
   { key: "similar", label: "비슷한 값이 갈라짐", level: "warn", desc: "예: '홍길동' / '홍 길동' — [값 통일] 탭에서 합칩니다" },
   { key: "badDate", label: "작업일 형식", level: "warn", desc: "YYYY-MM-DD 가 아닌 작업일 — 날짜 검색·정렬에서 빠집니다" },
   { key: "noName", label: "컬러 이름·코드 없음", level: "warn", desc: "컬러명과 컬러코드가 둘 다 비었습니다" },
+  { key: "oddStatus", label: "기본 목록에 없는 상태", level: "info", desc: `기본 상태(${STATUS_ORDER.join("·")})가 아닌 값 — 승인 집계에 들지 않고 상태 순 정렬에서 뒤로 갑니다. 칸반에서 직접 만든 상태면 그대로 두고, 오타·예전 값(예: '채택')이면 [값 통일]의 '상태'에서 기본 값으로 바꿉니다`, mergeField: "status" },
   { key: "noPhoto", label: "사진 없음", level: "info", query: "-있음:사진" },
   { key: "noMix", label: "배합 없음", level: "info", query: "-있음:배합" },
   { key: "noStatus", label: "상태 없음", level: "info", query: "-있음:상태" },
@@ -194,10 +200,15 @@ export function qualityIssues(patterns) {
     SPACE_FIELDS.forEach((k) => slotsOf(p, k).forEach((s) => {
       if (badSpace(s.get())) out.space.push({ pid: p.id, vid: s.vid, msg: `${FIELD[k].label} "${s.get()}"` });
     }));
-    const seen = new Map();
-    vars.forEach((v) => {
+    const seen = new Map();   // 컬러코드 → 처음 쓴 컬러의 순서·이름 (안내에 내부 id 대신 사람이 보는 말로)
+    vars.forEach((v, i) => {
       const code = t(v.colorCode).trim().toLowerCase();
-      if (code) { if (seen.has(code)) out.dupcode.push({ pid: p.id, vid: v.id, msg: `${v.colorCode} (${seen.get(code)}와 같음)` }); else seen.set(code, v.id); }
+      if (code) {
+        const first = seen.get(code);
+        if (first) out.dupcode.push({ pid: p.id, vid: v.id, msg: `${t(v.colorCode).trim()} — ${first.n}번째 컬러${first.name ? `(${first.name})` : ""}와 같음` });
+        else seen.set(code, { n: i + 1, name: t(v.colorName).trim() });
+      }
+      if (oddStatus(v.status)) out.oddStatus.push({ pid: p.id, vid: v.id, msg: `"${t(v.status).trim()}"` });
       const d = t(v.date).trim();
       if (d && !/^\d{4}-\d{2}-\d{2}/.test(d)) out.badDate.push({ pid: p.id, vid: v.id, msg: d });
       if (!t(v.colorName).trim() && !t(v.colorCode).trim()) out.noName.push({ pid: p.id, vid: v.id, msg: "" });

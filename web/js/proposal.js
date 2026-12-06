@@ -49,12 +49,16 @@ function batchCodes(v) {
   return out.join(" / ");
 }
 
+// 도수 = 배합 줄의 도수 + 도수별 동판에 적힌 도수(도수 번호 순). 예전에는 배합 줄의 도수만 봐서, 배합을 아직 안 적은
+// 컬러는 그 컬러의 도수별 동판 대신 공통 동판이 제안서에 나갔다(표 · CSV · 쇼룸의 platesOf 와 달랐다).
+const layerNum = (l) => { const m = /(\d+)/.exec(l); return m ? Number(m[1]) : 0; };
 function remarkLine(p, v) {
-  const layers = Array.from(new Set((v.mixes || []).map((m) => m.layer).filter(Boolean)));
+  const layers = Array.from(new Set([...(v.mixes || []).map((m) => m.layer), ...Object.keys(v.layerPlates || {})]
+    .map((l) => String(l || "").trim()).filter(Boolean))).sort((a, b) => layerNum(a) - layerNum(b) || a.localeCompare(b));
   const byLayer = layers.map((l) => ({ l, plate: layerPlate(v, l) })).filter((x) => x.plate);
   const uniq = Array.from(new Set(byLayer.map((x) => x.plate)));
   let platePart;
-  if (!byLayer.length) platePart = (p.work.plate || []).filter(Boolean).join(", ");
+  if (!byLayer.length) platePart = ((p.work || {}).plate || []).filter(Boolean).join(", ");
   else if (uniq.length === 1) platePart = uniq[0];
   else platePart = byLayer.map((x) => `${x.plate}(${p.pattern.code} ${x.l})`).join(" · ");
   const codes = batchCodes(v);
@@ -947,11 +951,14 @@ function bindRailKeys() {
     const isSpace = e.key === " " || e.key === "Spacebar" || e.code === "Space";
     if (isSpace || e.key === "Enter") {
       e.preventDefault(); e.stopPropagation();
+      const order = (cart) => cart.map((c) => `${c.pid}/${c.vid}`).join("|");
       if (!grab) {
-        grab = { pid, vid, kind };
+        grab = { pid, vid, kind, before: order(App.cart) };
         orderHistory.push(App.cart);           // Esc 로 되돌릴 수 있게 집을 때 한 번만 기록
         row.classList.add("is-dragging");
       } else {
+        // 집었다가 그 자리에 놓았으면 집을 때 남긴 기록을 거둔다 — 바뀐 게 없는데 '되돌리기'가 생기지 않게(끌어 놓기와 같다)
+        if (grab.before === order(App.cart)) orderHistory.undo();
         grab = null;
         row.classList.remove("is-dragging");
       }
@@ -994,9 +1001,9 @@ function bindRailDrag(rail) {
     if (!row) return null;
     if (kind === "col" && row.dataset.pid !== drag.pid) return null;   // 컬러는 패턴 밖으로 못 나간다
     const target = el.closest(".or-col");
-    const idx = kind === "col" && target && target.dataset.pid === drag.pid
-      ? idxOf(target)
-      : idxOf(row) + (kind === "pat" ? 0 : 0);
+    // 컬러를 자기 패턴의 머리줄(컬러 줄이 아닌 곳)에 놓으면 맨 위로 — 예전에는 패턴 번호(몇 번째 패턴)를
+    // 컬러 자리로 써서 엉뚱한 자리로 갔다
+    const idx = kind === "pat" ? idxOf(row) : target && target.dataset.pid === drag.pid ? idxOf(target) : 0;
     return { idx, row };
   };
 
@@ -1030,8 +1037,10 @@ function bindRailDrag(rail) {
       if (!hit || hit.idx < 0) return;
       if (kind === "pat") applyOrder(movePatternTo(App.cart, pid, hit.idx));
       else applyOrder(moveColorTo(App.cart, pid, vid, hit.idx));
-      const again = document.querySelector(`.or-grip[data-grip="${kind}"][aria-label]`);
-      if (again) again.focus({ preventScroll: true });
+      const again = kind === "pat"
+        ? document.querySelector(`.or-pat[data-pid="${CSS.escape(pid)}"] .or-head .or-grip`)
+        : document.querySelector(`.or-col[data-pid="${CSS.escape(pid)}"][data-vid="${CSS.escape(vid)}"] .or-grip`);
+      if (again) again.focus({ preventScroll: true });   // 옮긴 그 줄의 손잡이로(예전에는 맨 첫 손잡이로 갔다)
     });
 
     grip.addEventListener("pointercancel", () => {

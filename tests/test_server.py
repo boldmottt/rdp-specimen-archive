@@ -1826,6 +1826,15 @@ class MixWorklogCheckTests(Base):
         r = self.check([mix], plate="DEMO_002")                         # 날짜가 없으면 최근 일지와
         self.assertEqual(r["mismatches"][0]["date"], "2026-01-20")
 
+    def test_checked_count_per_color(self):
+        # 컬러마다 대조한 배치 수 — 상세 화면은 그 컬러 수만 보인다(배합 없는 컬러에 '일치'가 나오지 않게)
+        self.write_pattern(pattern("P-W01", "P", "W01", [
+            {"id": "v01", "layerPlates": {"1도": "DEMO_001"}, "mixes": [{"layer": "1도", "batch": "A", "inks": {"MT": 60}, "thinnerPct": 30, "hardenerG": 12}]},
+            {"id": "v02", "mixes": []}]))
+        st, r = self.req("GET", "/api/mix-check/P-W01")
+        self.assertEqual(st, 200, r)
+        self.assertEqual((r["checked"], r["checkedBy"]), (1, {"v01": 1}))
+
     def test_unknown_batch_is_not_checked_and_no_folder_is_unavailable(self):
         r = self.check([{"layer": "1도", "batch": "Z9", "inks": {"MT": 1}}])
         self.assertEqual((r["checked"], r["mismatches"]), (0, []))
@@ -2040,6 +2049,16 @@ class ReportRulesPyTests(unittest.TestCase):
         self.assertEqual(sm["byKind"], [("지오메트릭", 2), ("메테리얼", 1)])
         self.assertEqual(sm["byDeveloper"], [("담당자A", 2), ("담당자 미입력", 1)])
         self.assertEqual(sm["byVehicle"], [("HX5", 2), ("KQ2", 1)])
+
+    def test_earliest_date_and_remarks_same_as_js(self):
+        """report.test.mjs 의 두 예와 같다 — 0을 안 채운 옛 날짜는 숫자로 비교, 셋 이상 합쳐도 비고가 겹치지 않는다."""
+        import bake_report as br
+        d = br.dev_info({"pattern": {"code": "X1"}, "variations": [{"date": "2025.10.1"}, {"date": "2025.2.3"}, {"date": ""}]})
+        self.assertEqual((d["year"], d["month"], d["source"]), (2025, 2, "date"))
+        ps = [{"id": f"P{i}", "project": f"Q{i}", "pattern": {"code": "G50101F1"}, "label": {"remark": rm}, "variations": []}
+              for i, rm in enumerate(["A", "B", "A"])]
+        rows = br.report_rows(ps)
+        self.assertEqual((len(rows), rows[0]["remark"]), (1, "A / B"))
 
     def test_config_is_cleaned(self):
         import bake_report as br

@@ -2,7 +2,8 @@
  *
  * 확정본 화면의 [고객 피드백] 대화상자에서 적고, 상세 화면 '제안 이력'에서 그 시편이 어느 제안에
  * 들어갔고 어떤 반응이었는지 본다. 확정본의 내용(스냅샷)은 그대로 두고 proposal.json 의 feedback 에만 쓴다.
- * 시편 상태(v.status)는 자동으로 바꾸지 않는다 — 줄마다 [시편 상태에도]를 눌러야 바뀐다.
+ * 시편 상태(v.status)는 자동으로 바꾸지 않는다 — 줄마다 [시편 상태 → …]를 눌러야 바뀐다.
+ * 그때는 고객 반응을 시편 상태의 말(STATUS_ORDER)로 옮겨 쓴다(FB_STATUS) — 승인 집계·상태 목록·CSV 검사와 같은 말이 되게.
  *
  * 되돌리기: proposal.js·detail.js 의 버튼/칸과 이 파일을 지우면 된다. 적어 둔 feedback 은 확정본 파일에 남는다.
  */
@@ -11,6 +12,10 @@ import { inlineSave } from "./inline.js";
 
 export const FB = [["adopted", "채택"], ["revise", "수정 요청"], ["rejected", "반려"]];
 const LABEL = Object.fromEntries(FB);
+/** 고객 반응 → 시편 상태. 채택은 '승인'(목차 승인 집계에 들어간다), 수정 요청은 다시 손볼 '작업중', 반려는 그대로 '반려' */
+export const FB_STATUS = { adopted: "승인", revise: "작업중", rejected: "반려" };
+const applyText = (st) => `시편 상태 → ${FB_STATUS[st] || ""}`;
+const applyTip = (st) => FB_STATUS[st] ? `아카이브의 이 컬러 상태를 '${FB_STATUS[st]}'(으)로 바꿉니다 — 고객 반응 '${LABEL[st]}'` : "";
 
 /** "채택 2 · 수정 요청 1" (없으면 빈 문자열) */
 export function fbCountText(counts) {
@@ -31,7 +36,7 @@ function rowHTML(slug, it, v, fb, img) {
         <input class="fb-note" maxlength="500" placeholder="고객 의견·요청 사항" value="${esc(f.note || "")}">
         <div class="fb-foot">
           <span class="fb-at">${f.at ? esc(fmtDate(f.at.slice(0, 10))) + " 기록" : ""}</span>
-          ${exists ? `<button type="button" class="link-btn fb-apply"${f.status ? "" : " hidden"} title="아카이브의 이 컬러 상태도 같은 말로 바꿉니다">시편 상태에도 '${esc(LABEL[f.status] || "")}'</button>` : `<span class="fb-gone">아카이브에 없는 컬러</span>`}
+          ${exists ? `<button type="button" class="link-btn fb-apply"${f.status ? "" : " hidden"} title="${esc(applyTip(f.status))}">${esc(applyText(f.status))}</button>` : `<span class="fb-gone">아카이브에 없는 컬러</span>`}
         </div>
       </div>
     </li>`;
@@ -67,7 +72,7 @@ export function openFeedback(slug, doc, m, img, onChange) {
       const f = fb[key] || {};
       row.querySelectorAll(".fb-btn").forEach((b) => { const on = b.dataset.st === f.status; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
       const ap = row.querySelector(".fb-apply");
-      if (ap) { ap.hidden = !f.status; ap.textContent = `시편 상태에도 '${LABEL[f.status] || ""}'`; }
+      if (ap) { ap.hidden = !f.status; ap.textContent = applyText(f.status); ap.title = applyTip(f.status); }
       row.querySelector(".fb-at").textContent = f.at ? fmtDate(f.at.slice(0, 10)) + " 기록" : "";
       onChange(r.counts || {});
     } catch (e) { toast("저장하지 못했습니다: " + e.message, 3500); }
@@ -82,7 +87,7 @@ export function openFeedback(slug, doc, m, img, onChange) {
     const ap = row.querySelector(".fb-apply");
     if (ap) ap.onclick = () => {
       const [pid, vid] = row.dataset.key.split("::");
-      const label = LABEL[(fb[row.dataset.key] || {}).status];
+      const label = FB_STATUS[(fb[row.dataset.key] || {}).status];
       if (!label) return;
       inlineSave(pid, (d) => {
         const v = (d.variations || []).find((x) => x.id === vid);

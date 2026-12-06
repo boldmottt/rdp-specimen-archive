@@ -297,7 +297,8 @@ export function bindShow(root, ctx) {
       const next = $$(".sh-chip", stack)[ci + (e.key === "ArrowDown" ? 1 : -1)];
       if (next) { e.preventDefault(); next.focus(); }
     }
-    if (e.key === "c" || e.key === "C") { const p = byId(stack.dataset.pid), v = (VARS.get(stack.dataset.pid) || [])[ci]; if (p && v) cart(p, v, stack); }
+    // '+N색 더' 칩(data-vid 없음)은 컬러가 아니다 — 거기서 C 를 누르면 묶음에 안 보이는 컬러가 담겼다
+    if ((e.key === "c" || e.key === "C") && chip.dataset.vid) { const p = byId(stack.dataset.pid), v = (VARS.get(stack.dataset.pid) || [])[ci]; if (p && v) cart(p, v, stack); }
     if (e.key === "Escape" && open) { e.preventDefault(); closeFan(); chip.blur(); }
   });
 
