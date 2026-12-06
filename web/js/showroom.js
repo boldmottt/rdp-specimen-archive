@@ -14,10 +14,10 @@ import { $, $$, App, byId, esc, fmtDate, imgUrl, inCart, layers, thumbUrl, toast
 import { renderCart } from "./proposal.js";
 import { GROUPS, GROUP, groupRows } from "./table-rules.js";
 import { rateHTML, bindRate } from "./rating.js";
-import { workOf } from "./work.js";
+import { platesOf, workOf } from "./work.js";
 import { FIELD_LABEL, vehicleInfo } from "./report-rules.js";
 import {
-  CHIP, FAN, GRID, VIEW3D, COLS, fitColumns, orderVars, fanSlots, restLayout, fanLayout, layoutGroups, maxScroll, rowVisible, flowSlots, loupeZoom,
+  CHIP, GRID, COLS, fitColumns, orderVars, fanSlots, restLayout, fanLayout, layoutGroups, maxScroll, rowVisible, flowSlots, loupeZoom,
 } from "./show-rules.js";
 
 const CLOSE_DELAY = 2000;   // 펼친 묶음에서 마우스가 벗어난 뒤 접히기까지(ms)
@@ -297,7 +297,8 @@ export function bindShow(root, ctx) {
       const next = $$(".sh-chip", stack)[ci + (e.key === "ArrowDown" ? 1 : -1)];
       if (next) { e.preventDefault(); next.focus(); }
     }
-    if (e.key === "c" || e.key === "C") { const p = byId(stack.dataset.pid), v = (VARS.get(stack.dataset.pid) || [])[ci]; if (p && v) cart(p, v, stack); }
+    // '+N색 더' 칩(data-vid 없음)은 컬러가 아니다 — 거기서 C 를 누르면 묶음에 안 보이는 컬러가 담겼다
+    if ((e.key === "c" || e.key === "C") && chip.dataset.vid) { const p = byId(stack.dataset.pid), v = (VARS.get(stack.dataset.pid) || [])[ci]; if (p && v) cart(p, v, stack); }
     if (e.key === "Escape" && open) { e.preventDefault(); closeFan(); chip.blur(); }
   });
 
@@ -444,8 +445,6 @@ function go(i) {
   paintPick();
 }
 
-const fullOf = (p, v) => (v.images && v.images[0] ? imgUrl(p.id, v.images[0]) : "");
-
 function openPick(p, vars, i, ctx, from) {
   if (!vars.length) return;
   const d = pickDialog();
@@ -527,12 +526,13 @@ function paintPanel() {
   const d = $("#sh-pick"), { p, vars, i } = PK, v = vars[i];
   const w = workOf(p, v);
   const coat = (v.coating || []).filter((c) => c && (c.code || c.maker));
-  const plates = (Array.isArray(w.plate) ? w.plate : [w.plate]).filter(Boolean);
+  const pl = platesOf(p, v);      // 이 컬러의 도수별 동판, 없으면 시편 공통 동판 (표 보기 · CSV 와 같은 규칙)
   const ly = layers(v);
   const veh = vehicleInfo(p, v);
   const rows = [
     ["도장 컬러", coat.map((c) => `<b>${esc(c.code || "—")}</b>${c.maker ? ` <small>${esc(c.maker)}</small>` : ""}`).join(", ")],
-    ["동판", [plates.map((x) => `<code>${esc(x)}</code>`).join(" "), ly.length ? esc(ly.join(" · ")) : ""].filter(Boolean).join(" · ")],
+    ["동판", pl.byLayer.length ? pl.byLayer.map(([l, x]) => `${esc(l)} <code>${esc(x)}</code>`).join(" · ")
+      : [pl.common.map((x) => `<code>${esc(x)}</code>`).join(" "), ly.length ? esc(ly.join(" · ")) : ""].filter(Boolean).join(" · ")],
     // 차종 · 사람 칸은 시편 상세 · 편집기와 같은 이름 · 같은 조합(report-rules.js 의 FIELD_LABEL · vehicleInfo)
     [FIELD_LABEL.project, veh.main ? `<b>${esc(veh.main)}</b>${veh.name ? ` <small>${esc(veh.name)}</small>` : ""}` : ""],
     [FIELD_LABEL.vehicles, esc(veh.extra.join(" · "))],

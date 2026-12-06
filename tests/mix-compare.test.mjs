@@ -42,3 +42,24 @@ test("deltaText", () => {
   assert.equal(deltaText(0), "");
   assert.equal(deltaText(null), "");
 });
+
+test("신나 · 경화제 제품 행 — 글자, 둘 다 적혀 있고 다를 때만 바뀐 것", () => {
+  const ms = [
+    { batch: "B1", inks: { MT: 10 }, thinnerPct: 20, thinnerProduct: "가신나 T-1" },
+    { batch: "B2", inks: { MT: 10 }, thinnerPct: 20 },
+    { batch: "B3", inks: { MT: 10 }, thinnerPct: 20, thinnerProduct: "가신나 T-1" },
+    { batch: "B4", inks: { MT: 10 }, thinnerPct: 20, thinnerProduct: "나신나 N-7" },
+  ];
+  const r = batchCompare(ms, null, (n) => n.split(" ")[1]);
+  const keys = r.rows.map((x) => x.key);
+  assert.ok(keys.indexOf("thinnerProduct") === keys.indexOf("thinnerPct") + 1, "신나 양 바로 아래");
+  assert.ok(!keys.includes("hardenerProduct"), "아무도 안 적은 제품 행은 없다");
+  const p = r.rows.find((x) => x.key === "thinnerProduct");
+  assert.equal(p.label, "신나 제품");
+  assert.equal(p.unit, "");
+  assert.deepEqual(p.cells.map((c) => c.v), ["T-1", null, "T-1", "N-7"]);
+  assert.deepEqual(p.cells.map((c) => c.changed), [false, false, false, true]);
+  assert.equal(p.changedAny, true);
+  assert.deepEqual(p.cells.map((c) => c.d), [null, null, null, null]);
+  assert.equal(batchCompare(ms).rows.find((x) => x.key === "thinnerProduct").cells[0].v, "가신나 T-1", "표시 이름 함수가 없으면 그대로");
+});

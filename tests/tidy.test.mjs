@@ -1,7 +1,7 @@
 /* 정리 도구 규칙 테스트 — 실행: node --test tests/tidy.test.mjs */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slotsOf, findMatches, applyReplace, makeFinder, fingerprint, clusterValues, mergeValues, tagUsage, qualityIssues, tidySpaces } from "../web/js/tidy-rules.js";
+import { slotsOf, findMatches, applyReplace, makeFinder, fingerprint, clusterValues, mergeValues, tagUsage, qualityIssues, tidySpaces, oddStatus } from "../web/js/tidy-rules.js";
 
 const mk = () => [
   { id: "A", project: "P", client: "한빛 가구", pattern: { code: "W01", name: "Oak", tags: ["우드", "질감:우드"] }, work: { worker: "홍길동", place: "1공장" },
@@ -66,6 +66,8 @@ test("정리할 것 — 공백·코드 중복·날짜 형식·이름 없음·비
   const q = qualityIssues(mk());
   assert.deepEqual(q.space.map((x) => x.msg), ['컬러명 "Light  Oak "']);
   assert.deepEqual(q.dupcode.map((x) => x.pid + x.vid), ["Av2"]);
+  assert.equal(q.dupcode[0].msg, "k-01 — 1번째 컬러(Dark Oak)와 같음");   // 내부 id(v1) 대신 사람이 보는 순서·이름
+  assert.equal(q.oddStatus.length, 0);                                     // 샘플 · 승인 · 빈 값은 목록 안
   assert.deepEqual(q.badDate.map((x) => x.msg), ["2026.10.3"]);
   assert.deepEqual(q.noName.map((x) => x.pid), ["B"]);
   assert.equal(q.similar.length, 2);                        // 고객 · 작업자
@@ -98,4 +100,30 @@ test("되돌리기 — 고치기 전 사본으로, rev·updatedAt 은 지금 것
   assert.equal(d.variations[1].colorName, "Light  Oak ");
   assert.deepEqual([d.rev, d.updatedAt, d.extra], ["r2", "t2", undefined]);
   assert.equal(restoreDoc(d, old), false);                 // 이미 같으면 저장 안 함
+});
+
+test("개발 담당자 · 차종명도 정리 대상 — 갈라진 담당자는 '비슷한 값'으로 잡고 한 번에 합친다", async () => {
+  const { qualityIssues, mergeValues, slotsOf } = await import("../web/js/tidy-rules.js");
+  const ps = [
+    { id: "A", projectName: "샘플 차종", pattern: { code: "W01", developer: "담당자A" }, variations: [{ id: "v01" }] },
+    { id: "B", projectName: "샘플  차종 ", pattern: { code: "W02", developer: "담당자 A" }, variations: [{ id: "v01" }] },
+  ];
+  const q = qualityIssues(ps);
+  assert.ok(q.similar.some((x) => x.field === "developer"), "담당자A / 담당자 A");
+  assert.ok(q.space.some((x) => x.pid === "B" && x.msg.startsWith("차종명")), "차종명의 겹친·끝 공백");
+  const d = JSON.parse(JSON.stringify(ps[1]));
+  assert.equal(mergeValues(d, "developer", ["담당자 A"], "담당자A"), true);
+  assert.equal(d.pattern.developer, "담당자A");
+  assert.deepEqual(slotsOf(ps[0], "projectName").map((s) => s.get()), ["샘플 차종"]);
+});
+
+test("기본 목록에 없는 상태 — 승인 집계에 들지 않는 값을 찾는다(빈 값·앞뒤 공백은 아님)", () => {
+  assert.equal(oddStatus("승인"), false);
+  assert.equal(oddStatus(" 가승인 "), false);
+  assert.equal(oddStatus(""), false);
+  assert.equal(oddStatus("채택"), true);
+  const ps = mk();
+  ps[0].variations[0].status = "채택";
+  const q = qualityIssues(ps);
+  assert.deepEqual(q.oddStatus.map((x) => x.pid + x.vid + x.msg), ['Av1"채택"']);
 });

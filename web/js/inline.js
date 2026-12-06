@@ -1,9 +1,17 @@
 /* RDP 시편 아카이브 — 상세 화면 인라인 편집 */
-import { App, adoptServerCopy, apiPut, byId, clone, colorNameFor, markSaved, revOf, toast, varOf } from "./core.js";
+import { App, adoptServerCopy, apiPut, byId, clone, colorNameFor, esc, markSaved, revOf, toast, varOf } from "./core.js";
+import { valueCounts } from "./facets.js";
+import { statusChoices } from "./table-rules.js";
+import { normMonth } from "./csv-import.js";
+import { cleanVarWork } from "./work.js";
+import { splitList } from "./doc-rules.js";
 import { renderDetail } from "./detail.js";
 import { openEditor } from "./editor.js";
 
 /* ---------------- inline edit ---------------- */
+// 쉼표로 여러 개를 적는 칸 — 편집기(editor.js)와 같은 규칙: 동판 · 태그 · 추가 제안차종
+const LIST_KEY = /(^|\.)(plate|tags|vehicles)$/;
+const toList = (val) => splitList(val);   // 빈 것 · 겹치는 것 빼기(편집기 · 표와 같은 규칙)
 const saveChain = new Map();
 function queueSave(pid, fn) {
   const prev = saveChain.get(pid) || Promise.resolve();
@@ -55,6 +63,18 @@ async function doInlineSave(pid, mutate) {
   }
 }
 
+/** 입력 도우미(datalist) — 고를 값이 정해져 있거나 같은 값을 되풀이해 적는 칸. 상태는 기본 순서가 먼저 */
+function suggestions(rel) {
+  const used = (get) => valueCounts(App.patterns, get).map((x) => x.val);
+  if (rel === "status") return statusChoices(App.patterns);
+  if (rel === "client") return used((p) => p.client);
+  if (rel === "projectName") return used((p) => p.projectName);
+  if (rel === "pattern.developer") return used((p) => (p.pattern || {}).developer);
+  const w = /^work\.(place|worker|machine)$/.exec(rel);     // 공통값과 컬러 덮어쓰기에서 모두
+  if (w) return used((p) => [(p.work || {})[w[1]], ...(p.variations || []).map((x) => (x.work || {})[w[1]])]);
+  return [];
+}
+
 export function startInline(el, pid, vid) {
   if (el.dataset.editing) return;
   const path = el.dataset.f;
@@ -77,7 +97,10 @@ export function startInline(el, pid, vid) {
   const multi = /note|remark/.test(rel);
   const isDate = /(^|\.)date$/.test(rel);   // "v.date" → rel="date" 도 잡는다
   el.dataset.editing = "1";
-  el.innerHTML = multi ? '<textarea class="inline-input" rows="3"></textarea>' : (isDate ? '<input type="date" class="inline-input">' : '<input class="inline-input">');
+  const sugg = multi || isDate ? [] : suggestions(rel).slice(0, 40);
+  const dl = sugg.length ? `<datalist id="inline-dl">${sugg.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>` : "";
+  el.innerHTML = multi ? '<textarea class="inline-input" rows="3"></textarea>'
+    : (isDate ? '<input type="date" class="inline-input">' : `<input class="inline-input"${dl ? ' list="inline-dl" autocomplete="off"' : ""}>${dl}`);
   const inp = el.firstElementChild;
   // date 입력기는 YYYY-MM-DD만 받는다 (예전에 점으로 적은 값도 받아 준다)
   inp.value = isDate ? String(cur == null ? "" : cur).replace(/\./g, "-").slice(0, 10) : (cur == null ? "" : String(cur));
@@ -97,58 +120,72 @@ export function startInline(el, pid, vid) {
     const val = inp.value.trim();
     restore();
     if ((cur == null ? "" : String(cur)) === val) return;
-    if (isNewMode) {
-      const tgt = isVar ? (p.variations || [])[0] : p;
-      if (!tgt) return;
+    // 값 맞추기 — 새 시편 화면과 저장된 시편이 같은 규칙(날짜 · 개발 시점 · 쉼표 목록 · 빈 컬러 라벨)
+    let out = val;
+    if (isDate && val) {
+      const m2 = /^(\d{4})[.\-/]?(\d{2})[.\-/]?(\d{2})$/.exec(val.replace(/\s/g, ""));
+      if (!m2) { toast("날짜는 2026-10-22 형식으로 입력하세요"); return; }
+      out = `${m2[1]}-${m2[2]}-${m2[3]}`;
+    }
+    // 개발 시점(코드 규칙에 안 맞는 패턴만) — 2025-02 · 2025.2 · 202502 를 받는다(CSV 가져오기와 같은 규칙)
+    if (/(^|\.)devDate$/.test(rel) && val) {
+      const dm = normMonth(val);
+      if (!dm) { toast("개발 시점은 2025-02 형식으로 입력하세요"); return; }
+      out = dm;
+    }
+    if (LIST_KEY.test(rel)) out = toList(val);
+    // 컬러 라벨을 비우면 키를 지워 공통 라벨을 쓴다
+    const clearLabel = isVar && rel.startsWith("label.") && val === "";
+    const apply = (tgt) => {
       const keys = rel.split(".");
       let o = tgt;
       for (let i = 0; i < keys.length - 1; i++) {
         if (o[keys[i]] == null || typeof o[keys[i]] !== "object") o[keys[i]] = {};
         o = o[keys[i]];
       }
-      o[keys[keys.length - 1]] = /plate/i.test(rel) ? val.split(",").map((x) => x.trim()).filter(Boolean) : val;
-      if (isVar && rel === "colorCode" && val && !String(tgt.colorName || "").trim()) {
-        const nm = colorNameFor(val);
-        if (nm) tgt.colorName = nm;
-      }
+      if (clearLabel) {
+        delete o[keys[keys.length - 1]];
+        if (tgt.label && !Object.keys(tgt.label).length) delete tgt.label;
+      } else o[keys[keys.length - 1]] = out;
+    };
+    // 컬러코드를 넣었는데 컬러명이 비어 있으면 아는 이름으로 채운다
+    const autoName = (tgt) => {
+      if (!(isVar && rel === "colorCode" && val && !String(tgt.colorName || "").trim())) return "";
+      const nm = colorNameFor(val);
+      if (nm) tgt.colorName = nm;
+      return nm || "";
+    };
+    if (/label\.type$/.test(rel) && /^Padprint Layer$/i.test(val)) toast("구분에 도수 숫자가 없습니다 (Padprint Layer)");
+    if (isNewMode) {
+      const tgt = isVar ? (p.variations || [])[0] : p;
+      if (!tgt) return;
+      apply(tgt);
+      autoName(tgt);
       renderDetail("__new__", null, App.newDraft);
       return;
     }
     await inlineSave(pid, (d) => {
       const tgt = isVar ? (d.variations || []).find((x) => x.id === v.id) : d;
       if (!tgt) return false;
-      const keys = rel.split(".");
-      let o = tgt;
-      for (let i = 0; i < keys.length - 1; i++) {
-        if (o[keys[i]] == null || typeof o[keys[i]] !== "object") o[keys[i]] = {};
-        o = o[keys[i]];
+      apply(tgt);
+      // 컬러 작업값을 비우거나 공통값과 같게 고치면 덮어쓰기를 지운다(편집기 저장과 같은 정리)
+      if (isVar && rel.startsWith("work.")) {
+        const w = cleanVarWork(tgt.work, d.work);
+        if (w) tgt.work = w; else delete tgt.work;
       }
-      let out = val;
-      if (isVar && keys[0] === "label" && val === "") {
-        delete o[keys[keys.length - 1]];
-        if (tgt.label && !Object.keys(tgt.label).length) delete tgt.label;
-        return true;
-      }
-      if (/label\.type$/.test(rel) && /^Padprint Layer$/i.test(val)) toast("구분에 도수 숫자가 없습니다 (Padprint Layer)");
-      if (isVar && rel === "colorCode" && val && !String(tgt.colorName || "").trim()) {
-        const nm = colorNameFor(val);
-        if (nm) { tgt.colorName = nm; toast(`컬러명 자동 입력: ${nm}`); }
-      }
-      if (/date$/i.test(rel) && val) {
-        const m2 = /^(\d{4})[.\-/]?(\d{2})[.\-/]?(\d{2})$/.exec(val.replace(/\s/g, ""));
-        if (!m2) { toast("날짜는 2026-10-22 형식으로 입력하세요"); return false; }
-        out = `${m2[1]}-${m2[2]}-${m2[3]}`;
-      }
-      o[keys[keys.length - 1]] = /plate/i.test(rel)
-        ? val.split(",").map((s) => s.trim()).filter(Boolean)
-        : out;
+      const nm = autoName(tgt);
+      if (nm) toast(`컬러명 자동 입력: ${nm}`);
       return true;
     });
     renderDetail(pid, v.id);
   };
   inp.onblur = commit;
   inp.onkeydown = async (e) => {
-    if (e.key === "Enter" && !multi) { e.preventDefault(); inp.blur(); }
+    if (e.key === "Enter" && !multi) {
+      // 입력 도우미 목록(datalist)에서 Enter 로 고른 값이 먼저 들어오게 — 그때는 기본 동작을 두고 다음 차례에 확정
+      if (inp.list) setTimeout(() => inp.blur(), 0);
+      else { e.preventDefault(); inp.blur(); }
+    }
     if (e.key === "Escape") { e.preventDefault(); inp.onblur = null; restore(); }
     if (e.key === "Tab") {
       // Tab = 확정하고 다음(Shift+Tab 은 이전) 칸 — 칸마다 마우스로 다시 누르지 않아도 된다

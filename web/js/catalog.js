@@ -6,7 +6,7 @@ import { parseQuery, matchVars, tokenize, tagToken, withoutToken, tagCounts, fie
 // 선택·일괄 편집·CSV (규칙은 bulk-rules.js, 화면은 bulk.js). 서로 import 하지 않고 데이터를 넘긴다.
 import { bindPicks, selectionBarHTML, openBulkDialog, downloadCsv } from "./bulk.js";
 // 색 정렬에서 "가장 가까운 컬러"를 고르는 규칙 — 정렬 키와 카드 표시가 같은 함수를 쓴다
-import { bestVar, deLabel, baseVid, hitFirst, badgeFor } from "./color-rules.js";
+import { bestVar, baseVid, hitFirst, badgeFor } from "./color-rules.js";
 import { autoFacets } from "./facets.js";
 import { compareFromSelection } from "./compare-page.js";
 import { openWorklogPicker } from "./from-worklog.js";
@@ -15,8 +15,11 @@ import { openBakeDialog } from "./bake-dialog.js";
 import { bindRate, rateHTML } from "./rating.js";
 import { setView, viewSwitchHTML, bodyHTML, bindBody } from "./views.js";
 import { workOf } from "./work.js";
+// 저장 전 정리 — 편집기 저장과 같은 규칙(tests/doc-rules.test.mjs)
+import { layerNoMissing, prepareDoc } from "./doc-rules.js";
 // 연출 보기(테이블 위 샘플 묶음) — 같은 목록·같은 거르기, 보여 주는 방식만 다르다
 import { SHOW, showHTML, showToolsHTML, showHintHTML, bindShow } from "./showroom.js";
+const nat = (a, b) => String(a == null ? "" : a).localeCompare(String(b == null ? "" : b), "ko", { numeric: true });
 
 /* ---------------- catalog ---------------- */
 /* 검색 결과: 지금 조건에 남은 시편 목록. 동시에 HITS 에 "패턴별로 남은 컬러 id" 를 채운다.
@@ -48,7 +51,8 @@ function filtered() {
     list.forEach((p) => { const b = bestVar(p.id, HITS.get(p.id), App.de); if (b) BEST.set(p.id, b); });
   }
   return list.sort((a, b) => {
-    if (sortMode === "code") return (a.project + a.pattern.code).localeCompare(b.project + b.pattern.code);
+    // 코드순: 대표 제안차종 → 패턴 코드, 숫자는 숫자로(W2 → W10 — 표 보기·제안서 정렬과 같은 규칙)
+    if (sortMode === "code") return nat(a.project, b.project) || nat(a.pattern.code, b.pattern.code);
     // 색 가까운 순: 그 카드에서 '검색에 걸린 컬러' 중 기준색과 가장 가까운 ΔE 로 줄 세운다
     if (sortMode === "color" && App.de) {
       // 카드에 보여 줄 컬러(bestVar)와 같은 값으로 줄을 세운다 — 표시와 순서가 어긋나지 않게
@@ -247,7 +251,7 @@ function cardHTML(p) {
   const sel = App.sel.has(p.id);
   return String(html`<article class="card${picked ? " picked" : ""}${sel ? " sel" : ""}" data-pid="${p.id}" data-base="${v ? v.id : ""}">
       <button class="pick${sel ? " on" : ""}" data-pick="${p.id}" aria-pressed="${sel ? "true" : "false"}"
-        title="선택 (Shift 범위 · Cmd/Ctrl 하나씩)">✓</button>
+        title="선택 (누를 때마다 넣고 빼기 · Shift+클릭으로 범위)">✓</button>
       <a class="media" href="${href}" aria-label="${alt} 상세 보기">
         ${cardMedia(p, v)}
         ${p.project && App.project === "all" ? html`<div class="badge">${p.project}</div>` : ""}
@@ -361,7 +365,7 @@ export function renderCatalog() {
   const activeHTML = (() => {
     const toks = tokenize(App.q);
     const proj = App.project !== "all"
-      ? `<span class="achip"><span class="achip-k">대표 제안차종</span>${esc(App.project || "미지정")}<button type="button" data-rmproj aria-label="프로젝트 조건 빼기">×</button></span>` : "";
+      ? `<span class="achip"><span class="achip-k">대표 제안차종</span>${esc(App.project || "미지정")}<button type="button" data-rmproj aria-label="대표 제안차종 조건 빼기">×</button></span>` : "";
     if (!toks.length && !proj) return "";
     return `<div class="activebar" aria-label="적용된 조건">${proj}${toks.map((t) =>
       `<span class="achip${t.raw.startsWith("-") ? " neg" : ""}">${esc(t.raw)}<button type="button" data-rmtok="${esc(t.raw)}" aria-label="${esc(t.raw)} 빼기">×</button></span>`).join("")}` +
@@ -430,7 +434,7 @@ export function renderCatalog() {
             }).join("")}
           </div>
           <button class="tool" id="selall" title="지금 조건에 걸린 컬러만 제안서에 담기·빼기">${allIn ? `${hitCount}개 빼기` : `${hitCount}개 담기`}</button>
-          <button class="tool filtertoggle" id="filtertoggle" aria-controls="filterbar" aria-expanded="${filtersOpen ? "true" : "false"}" title="프로젝트·저장된 검색·태그 펼치기">필터 ▾${filterCount ? ` ${filterCount}` : ""}</button>
+          <button class="tool filtertoggle" id="filtertoggle" aria-controls="filterbar" aria-expanded="${filtersOpen ? "true" : "false"}" title="대표 제안차종·저장된 검색·태그 펼치기">필터 ▾${filterCount ? ` ${filterCount}` : ""}</button>
           <div class="more">
             <button class="tool" id="morebtn" aria-haspopup="true" aria-expanded="false" aria-label="더보기">⋯</button>
             <div class="menu" id="moremenu" hidden>
@@ -438,7 +442,7 @@ export function renderCatalog() {
               <button type="button" data-act="csvin">CSV 가져오기 (일괄 등록)</button>
               <button type="button" data-act="sync">DB 동기화</button>
               <button type="button" data-act="none">결과 빼기 (${hitCount}개)</button>
-              <button type="button" data-act="board">${App.project === "all" ? "컬러 보드 (프로젝트 선택)" : `${esc(App.project)} 컬러 보드`}</button>
+              <button type="button" data-act="board">${App.project === "all" ? "컬러 보드 (대표 제안차종 선택)" : `${esc(App.project)} 컬러 보드`}</button>
               <button type="button" data-act="fromwl">작업일지에서 새 시편</button>
               <button type="button" data-act="report">개발 실적 보고서</button>
               <button type="button" data-act="tidy">정리 도구</button>
@@ -450,7 +454,7 @@ export function renderCatalog() {
           </div>
         </div>
         <div class="fp-res">
-          ${App.project !== "all" ? `<a class="tool board-link" id="boardbtn" href="#/board/${encodeURIComponent(App.project)}" title="지금 프로젝트의 컬러 보드">${esc(App.project)} 컬러 보드 →</a>` : ""}
+          ${App.project !== "all" ? `<a class="tool board-link" id="boardbtn" href="#/board/${encodeURIComponent(App.project)}" title="지금 대표 제안차종의 컬러 보드">${esc(App.project)} 컬러 보드 →</a>` : ""}
           ${App.refColor ? (() => {
             const rp = byId(App.refColor.pid), rv = rp && varOf(rp, App.refColor.vid);
             const label = rp ? `${rp.pattern.code} ${rv ? vName(rv) : App.refColor.vid}` : App.refColor.vid;
@@ -768,6 +772,10 @@ export function focusMissingRequired() {
 export async function saveNewPattern() {
   const d = App.newDraft;
   if (!d) return;
+  // 앞뒤 공백 — 파일 ID·DB 키·라벨에 그대로 들어간다(공백만 적은 칸은 빈 칸으로 본다)
+  d.project = String(d.project || "").trim();
+  d.pattern = d.pattern || {};
+  d.pattern.code = String(d.pattern.code || "").trim();
   // 전에는 알림만 뜨고 그 칸이 화면 아래쪽 어디에 있는지 찾아야 했다 → 그 칸으로 데려가 연다
   if (focusMissingRequired()) return;
   // 파일 ID는 편집기·사진 업로드와 같은 규칙(deriveId) — 다르면 저장 전에 올린 사진이 다른 폴더로 갔다
@@ -784,6 +792,9 @@ export async function saveNewPattern() {
     }
     return;
   }
+  // 편집기 저장과 같은 정리(빈 라벨 덮어쓰기 · 공통값과 같은 컬러별 작업값 · 배합 순서)
+  prepareDoc(d);
+  if (layerNoMissing(d) && !(await confirmDialog({ title: "구분 표기를 확인해 주세요", body: "구분이 'Padprint Layer'로 끝나 있습니다 (도수 숫자 없음).\n그대로 저장할까요?", ok: "저장" }))) return;
   const payload = { ...JSON.parse(JSON.stringify(d)), id };
   try {
     let r = await apiPut(`/api/patterns/${encodeURIComponent(id)}`, payload, exists ? revOf(exists) : "", !exists);

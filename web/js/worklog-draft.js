@@ -31,10 +31,13 @@ export function applyWorklogDraft(base, draft) {
   return base;
 }
 
-/** 새 시편 초안에 사람이 적은 내용이 있는가 (덮어쓰기 전에 물어볼지) */
+/** 새 시편 초안에 사람이 적은 내용이 있는가 (덮어쓰기 전에 물어볼지 · [새 시편]이 이어서 열지)
+ *  새 시편 화면 · 편집기에서 적는 칸은 모두 — 대표 제안차종·고객만 적어 둔 초안도 말없이 지우지 않게 */
 export function draftHasContent(d) {
   if (!d) return false;
-  if (t((d.pattern || {}).code) || t((d.pattern || {}).name) || ((d.pattern || {}).tags || []).length) return true;
+  if ([d.project, d.projectName, d.client].some((x) => t(x))) return true;
+  const pat = d.pattern || {};
+  if ([pat.code, pat.name, pat.nameKo, pat.developer, pat.devDate].some((x) => t(x)) || (pat.tags || []).length || (pat.vehicles || []).length) return true;
   return (d.variations || []).some((v) => t(v.colorName) || t(v.colorCode) || (v.images || []).length || (v.mixes || []).length || t(v.note));
 }
 

@@ -64,3 +64,41 @@ test("historyRows — 읽지 못한 백업은 건너뛰고 그 앞뒤를 잇는�
 test("stampText", () => {
   assert.equal(stampText("20261030-101112-123"), "2026.10.30 10:11");
 });
+
+test("화면에서 고치는 칸은 모두 이력에 — 개발 담당자·개발 시점·추가 제안차종·도장 컬러·별점·깃발", () => {
+  const a = base(), b = base();
+  Object.assign(b.pattern, { developer: "담당자A", devDate: "2025-02", vehicles: ["HX5"] });
+  Object.assign(b.variations[0], { vehicles: ["SP3"], coating: [{ code: "K-1", maker: "회사A" }], rating: 3, flag: true });
+  assert.deepEqual(docChanges(a, b), [
+    "추가 제안차종: — → HX5", "개발 담당자: — → 담당자A", "개발 시점: — → 2025-02",
+    "[브라운] 추가 제안차종(이 컬러만): — → SP3", "[브라운] 도장 컬러: — → K-1 회사A", "[브라운] 별점: — → 3", "[브라운] 깃발 꽂음",
+  ]);
+  assert.ok(docChanges(b, a).includes("[브라운] 깃발 뺌"));
+});
+
+test("도수별 동판은 무엇이 바뀌었는지 보이고, 키 순서만 다르면 바뀐 게 아니다", () => {
+  const a = base(), b = base();
+  a.variations[0].layerPlates = { "1도": "P1", "2도": "" };
+  b.variations[0].layerPlates = { "2도": "", "1도": "P1" };
+  assert.deepEqual(docChanges(a, b), []);
+  b.variations[0].layerPlates = { "1도": "P1", "2도": "P2" };
+  assert.deepEqual(docChanges(a, b), ["[브라운] 도수별 동판: 1도=P1 · 2도=— → 1도=P1 · 2도=P2"]);
+});
+
+test("신나 · 경화제 제품만 바꿔도 배합 변경", () => {
+  const a = base(), b = base();
+  b.variations[0].mixes[0].thinnerProduct = "가신나 T-1";
+  assert.deepEqual(docChanges(a, b), ["[브라운] 배합 1도 B1 (26_001) — 신나 제품 변경"]);
+  const c = base();
+  c.variations[0].mixes[0].hardenerProduct = "가경화제 H-1";
+  assert.deepEqual(docChanges(a, c), ["[브라운] 배합 1도 B1 (26_001) — 경화제 제품 변경"]);
+});
+
+test("배합 실측 LAB · 만든 날만 바꿔도 '내용 변화 없음'이 아니다", () => {
+  const a = base(), b = base();
+  b.variations[0].mixes[0].labSci = { L: 50, a: 1, b: -2 };
+  assert.deepEqual(docChanges(a, b), ["[브라운] 배합 1도 B1 (26_001) — 실측 LAB 변경"]);
+  const c = base();
+  c.variations[0].mixes[0].date = "2026-10-01";
+  assert.deepEqual(docChanges(a, c), ["[브라운] 배합 1도 B1 (26_001) — 만든 날 변경"]);
+});

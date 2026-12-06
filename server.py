@@ -163,7 +163,7 @@ def enter_demo_mode() -> str:
                           "worklogDir": os.path.join(HERE, "pccs", "sample-worklogs")})   # 익명 예시 일지
     CFG.update(CFG_OVERRIDES)
     from colorlab import synth   # 컬러연구소 합성 데모 라이브러리 (실측값 아님)
-    lab_api.save_library(DATA, BACKUP, synth.library(), "")
+    lab_api.save_library(DATA, BACKUP, synth.demo_library(), "")
     return tmp
 
 
@@ -283,6 +283,9 @@ def rename_pattern(old_id: str, new_id: str, data: bytes):
         raise
 
 MIX_NUM_FIELDS = ("mattingPct", "mattingG", "thinnerPct", "thinnerG", "hardenerPct", "hardenerG")
+# 신나 · 경화제 제품(잉크 마스터의 신나 · 경화제 이름) — 아카이브에만 남는다. rdp_mixes 에는 제품 칼럼이 없어 DB로 보내지 않는다
+MIX_TEXT_FIELDS = ("thinnerProduct", "hardenerProduct")
+MIX_TEXT_MAX = 80
 
 
 def _num(val, where, errors, allow_negative=False):
@@ -534,6 +537,22 @@ def validate_pattern(doc: dict):
             for k in ("layer", "batch", "plate"):
                 if m.get(k) is not None and not isinstance(m[k], (str, int, float)):
                     errors.append(f"{where}: {k} 형식이 올바르지 않습니다")
+            for k in MIX_TEXT_FIELDS:
+                if k not in m:
+                    continue
+                if m[k] is None:
+                    del m[k]
+                    continue
+                if not isinstance(m[k], str):
+                    errors.append(f"{where}: {k}는 글자여야 합니다")
+                    continue
+                t = m[k].strip()
+                if not t:
+                    del m[k]                        # 고르지 않음 — 빈 칸을 남기지 않는다
+                elif len(t) > MIX_TEXT_MAX or any(ord(c) < 32 or ord(c) == 127 for c in t):
+                    errors.append(f"{where}: {k}는 제어 문자 없이 {MIX_TEXT_MAX}자까지 적어 주세요")
+                else:
+                    m[k] = t
     for v in vars_:
         if isinstance(v, dict) and v.get("sameAs"):
             if v["sameAs"] == v.get("id") or v["sameAs"] not in seen:
@@ -1386,7 +1405,10 @@ def read_plate_info(lot: str):
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     try:
-        row = con.execute("SELECT * FROM plates WHERE lot_no=?", (lot,)).fetchone()
+        try:
+            row = con.execute("SELECT * FROM plates WHERE lot_no=?", (lot,)).fetchone()
+        except sqlite3.OperationalError:
+            return None          # 동판 표가 없는 DB(예: 배합 표만 있는 DB) — 모르는 동판과 같게(list_plates 와 같은 태도)
         if not row:
             return None
         used = con.execute("""
@@ -1445,18 +1467,21 @@ def _wl_values(index, w, b, seen=()):
 
 
 def mix_worklog_check(doc) -> dict:
-    """{available, checked, mismatches:[{vid, layer, batch, plate, file, date, diffs:[{name, archive, worklog}]}]}"""
+    """{available, checked, checkedBy:{vid: n}, mismatches:[{vid, layer, batch, plate, file, date, diffs:[{name, archive, worklog}]}]}
+    checked 는 시편 전체, checkedBy 는 컬러마다 대조한 배치 수 — 상세 화면은 그 컬러 수만 보인다
+    (예전에는 전체 수를 보여, 배합이 없는 컬러에도 '같은 배치 3건 값이 일치'라고 나왔다)."""
     folder = pccs_api.worklog_dir(CFG)
     if not os.path.isdir(folder) or not pccs_api.worklog.yaml_available():
-        return {"available": False, "checked": 0, "mismatches": []}
+        return {"available": False, "checked": 0, "checkedBy": {}, "mismatches": []}
     index = pccs_api.get_index(folder)
     registry = ink_registry()
     canon = lambda n: registry.resolve(n)   # noqa: E731 — MT·800MT 처럼 별칭이 달라도 같은 잉크
     plates = [str(x).strip() for x in ((doc.get("work") or {}).get("plate") or []) if str(x).strip()]
-    checked, out = 0, []
+    checked, out, by_vid = 0, [], {}
     for v in doc.get("variations") or []:
         if not isinstance(v, dict):
             continue
+        vid = str(v.get("id") or "")
         for m in v.get("mixes") or []:
             if not isinstance(m, dict) or not str(m.get("batch") or "").strip():
                 continue
@@ -1476,6 +1501,7 @@ def mix_worklog_check(doc) -> dict:
             if not found:
                 continue
             checked += 1
+            by_vid[vid] = by_vid.get(vid, 0) + 1
             w, vals = found
             diffs = []
             a_inks, w_inks = {}, {}
@@ -1499,7 +1525,7 @@ def mix_worklog_check(doc) -> dict:
             if diffs:
                 out.append({"vid": v.get("id"), "layer": layer, "batch": key[2], "plate": lot,
                             "file": w.name, "date": w.date, "diffs": diffs})
-    return {"available": True, "checked": checked, "mismatches": out}
+    return {"available": True, "checked": checked, "checkedBy": by_vid, "mismatches": out}
 
 
 # ---------------------------------------------------------------- 작업일지 → 새 시편 초안
@@ -3491,6 +3517,13 @@ class Handler(BaseHTTPRequestHandler):
             if rf and (rf.get("project") or "", rf.get("code") or "") != new_key:
                 doc["renamedFrom"] = rf
 
+        # 만든 날은 서버가 정한다 — 새 파일이면 지금, 있던 파일이면 처음 값 그대로.
+        #   (예전에는 앱으로 만든 시편에 만든 날이 없어 목차의 '이번 달 추가'가 늘 0이었고,
+        #    복제한 시편은 원본의 만든 날을 그대로 들고 왔다)
+        if prev is None and not os.path.exists(src_path):
+            doc["createdAt"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        elif isinstance(prev, dict) and prev.get("createdAt"):
+            doc["createdAt"] = prev["createdAt"]
         warns = reference_warnings(doc)   # 디스크를 건드리기 전에 계산 (여기서 실패하면 파일은 그대로)
         stamp_doc(doc)
         if prev is not None or os.path.exists(src_path):
@@ -3515,7 +3548,8 @@ class Handler(BaseHTTPRequestHandler):
             removed = []
             print(f"[warn] gc 실패 {pid}: {e}")
         return self.json({"ok": True, "id": pid, "savedAt": doc["updatedAt"], "rev": doc["rev"], "warnings": warns,
-                          "removedImages": removed, "renamedFrom": doc.get("renamedFrom")})
+                          "removedImages": removed, "renamedFrom": doc.get("renamedFrom"),
+                          "createdAt": doc.get("createdAt") or ""})
 
     def serve_thumb(self, pid, name, w, base=None, cache_dir=None, cache="max-age=604800"):
         """카드용 축소본. 큰 원본을 브라우저가 급하게 줄이면 무아레가 생겨서 미리 Lanczos로 줄여 캐시한다.
@@ -3678,7 +3712,7 @@ if __name__ == "__main__":
         # (2) 다른 프로그램이 잡고 있으면 포트를 밀지 않고 멈춘다
         print(f"[!] {PORT} 포트를 다른 프로그램이 쓰고 있습니다.")
         print(f"    확인:  lsof -nP -iTCP:{PORT} -sTCP:LISTEN")
-        print(f"    정리:  kill <PID>     (또는 --port 로 다른 번호 지정)")
+        print("    정리:  kill <PID>     (또는 --port 로 다른 번호 지정)")
         sys.exit(1)
 
     others = other_servers()

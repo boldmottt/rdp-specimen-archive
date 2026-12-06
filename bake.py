@@ -58,8 +58,10 @@ def _mix_html(m) -> str:
     extra = []
     for key, label in (("thinner", "신너"), ("hardener", "경화제"), ("matting", "소광")):
         pct, g = m.get(key + "Pct"), m.get(key + "G")
-        if _s(pct) or _s(g):
-            extra.append(f"{label} {_num(pct) + '%' if _s(pct) else ''}{' (' + _num(g) + 'g)' if _s(g) else ''}")
+        prod = _s(m.get(key + "Product"))          # 신나 · 경화제 제품(잉크 마스터 이름) — 있으면 괄호 안에
+        if _s(pct) or _s(g) or prod:
+            paren = ", ".join(x for x in ((_num(g) + "g") if _s(g) else "", _e(prod)) if x)
+            extra.append(f"{label} {_num(pct) + '%' if _s(pct) else ''}{' (' + paren + ')' if paren else ''}".replace("  ", " "))
     head = " ".join(x for x in (_e(m.get("layer")), f"배치 {_e(m.get('batch'))}" if _s(m.get("batch")) else "",
                                  f"동판 {_e(m.get('plate'))}" if _s(m.get("plate")) else "") if x)
     tail = " · ".join(_e(x) for x in (m.get("result"), m.get("note"), m.get("date")) if _s(x))
@@ -239,7 +241,7 @@ def build_html(docs, img, *, audience="internal", brand="RDP", company="", baked
   <div class="sub">{_e(baked_at)} 기준 사본 · 시편 {len(docs)}개 · 컬러 {ncol}개{(' · ' + _e(scope_note)) if scope_note else ''}{(' · ' + _e(company)) if company else ''} — 고치려면 아카이브 앱에서</div>
   <div class="tools">
     <input id="q" type="search" placeholder="코드 · 이름 · 컬러 · 고객 · 태그 · 상태">
-    <select id="pj"><option value="">모든 프로젝트</option>{''.join(f'<option>{_e(x)}</option>' for x in projects)}</select>
+    <select id="pj"><option value="">모든 차종</option>{''.join(f'<option>{_e(x)}</option>' for x in projects)}</select>
     {'<select id="st"><option value="">모든 상태</option>' + ''.join(f'<option>{_e(x)}</option>' for x in statuses) + '</select>' if statuses else ''}
     {'<label><input type="checkbox" id="more"> 배합·메모 펼치기</label>' if internal else ''}
     <span class="n" id="n"></span>

@@ -9,11 +9,11 @@
  * 되돌리기: 이 파일과 proposal.js 의 fields/layout 사용처를 지우면 예전 제안서로 돌아간다.
  */
 
-/** 켜고 끌 수 있는 항목 — 화면에 보이는 순서 */
+/** 켜고 끌 수 있는 항목 — 화면에 보이는 순서. ko 는 편집기 · 상세 · CSV 의 칸 이름과 같게(라벨의 품목 · 구분) */
 export const FIELDS = [
   { key: "colorCode", label: "COLOR CODE", ko: "컬러코드" },
-  { key: "item", label: "ITEM", ko: "적용 부위" },
-  { key: "type", label: "TYPE", ko: "공법" },
+  { key: "item", label: "ITEM", ko: "품목" },
+  { key: "type", label: "TYPE", ko: "구분" },
   { key: "coating", label: "COATING", ko: "도장" },
   { key: "status", label: "STATUS", ko: "상태" },
   { key: "remark", label: "REMARK", ko: "비고(동판·배치)" },

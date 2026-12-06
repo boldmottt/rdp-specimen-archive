@@ -116,7 +116,7 @@ export function tableHTML(list, hitsOf) {
     + g.rows.map((r) => rowHTML(r.p, r.v)).join("")).join("");
   return `${toolsHTML(rows.length, "줄")}
     <div class="tcard"><div class="tcard-head"><div class="tch-t"><h2>컬러 목록 <span class="pill b-outline">${total}줄</span></h2>
-      <p>컬러 1개 = 1줄. 칸을 눌러 바로 고치고, 흐린 칸은 패턴 공통값이에요.</p></div></div>
+      <p>컬러 1개 = 1줄. 칸을 눌러 바로 고치고, 흐린 칸은 시편 공통값이에요(고치면 그 시편의 컬러 모두에 적용).</p></div></div>
     <div class="tbl-wrap dt-wrap"><table class="dtable">
       <thead><tr><th class="c-cart" title="제안서에 담기">담기</th><th class="c-th"></th>${cols.map((c) => `<th data-sortkey="${c.key}" title="눌러서 정렬">${esc(c.label)}${arrow(c.key)}</th>`).join("")}</tr></thead>
       <tbody>${body}</tbody>

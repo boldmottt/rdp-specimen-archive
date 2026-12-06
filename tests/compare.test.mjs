@@ -16,6 +16,12 @@ test("대표 배합: 기준(*) 우선, 첨가제, 배치 수", () => {
   assert.equal(layerRecipe(B.v.mixes, "1도"), "");
 });
 
+test("대표 배합: 신나 · 경화제 제품은 양 뒤 괄호에(표시 이름 함수가 있으면 그 이름)", () => {
+  const ms = [{ layer: "1도", batch: "B1", inks: { MT: 10 }, thinnerPct: 30, thinnerProduct: "가신나 T-1", hardenerProduct: "가경화제 H-1" }];
+  assert.equal(layerRecipe(ms, "1도"), "B1: MT 10 / 신나 30% (가신나 T-1) · 경화 (가경화제 H-1)");
+  assert.equal(layerRecipe(ms, "1도", null, (n) => n.split(" ")[1]), "B1: MT 10 / 신나 30% (T-1) · 경화 (H-1)");
+});
+
 test("행 맞추기 — 같으면 differ=false, 다르면 true, 모두 빈 행은 없음", () => {
   const rows = compareRows([A, B]);
   const by = Object.fromEntries(rows.map((r) => [r.key, r]));
@@ -29,6 +35,17 @@ test("행 맞추기 — 같으면 differ=false, 다르면 true, 모두 빈 행�
   assert.equal(by["mix.2도"].differ, true);
   assert.ok(!("work.place" in by), "모두 빈 항목은 행을 만들지 않는다");
   assert.ok(!("note" in by));
+});
+
+test("제안차종은 그 컬러 기준 — 같은 시편의 두 컬러라도 '이 컬러만' 차종이 다르면 다름", () => {
+  const p = { project: "P", projectName: "가상 차종", pattern: { code: "W01", vehicles: ["Q1"], developer: "담당자A" },
+    variations: [{ id: "v1", vehicles: ["Q2"] }, { id: "v2" }] };
+  const rows = compareRows([{ p, v: p.variations[0] }, { p, v: p.variations[1] }]);
+  const by = Object.fromEntries(rows.map((r) => [r.key, r]));
+  assert.deepEqual(by.project.values, ["P (가상 차종) · Q1 · Q2", "P (가상 차종) · Q1"]);
+  assert.equal(by.project.differ, true);
+  assert.deepEqual(by.developer.values, ["담당자A", "담당자A"]);
+  assert.equal(by.developer.label, "개발 담당자");
 });
 
 test("workOf·vName 을 넘기면 그걸 쓴다", () => {

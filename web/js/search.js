@@ -8,7 +8,7 @@
  *
  * 문법 (검색창에 그대로 입력)
  *   #태그           태그가 같은 시편           예) #컬러세미나
- *   @프로젝트        프로젝트가 같은 시편       예) @MQ5
+ *   @차종           대표 제안차종 · 차종명 · 추가 제안차종(이 컬러만 포함) 중 하나가 같은 시편   예) @MQ5
  *   plate:26_015    동판(작업·도수별·배합) 포함
  *   color:E3940     컬러 코드·이름 포함
  *   status:가승인    상태가 같은 베리에이션만 남긴다
@@ -89,10 +89,12 @@ export function parseQuery(raw, opts) {
   return { terms, notText, text: words.join(" "), tagMode };
 }
 
-/** 시편 하나를 부분 문자열로 훑을 때 쓰는 텍스트 (예전 검색과 같은 범위 + 태그·도수 패턴·배합 동판) */
+/** 시편 하나를 부분 문자열로 훑을 때 쓰는 텍스트 (예전 검색과 같은 범위 + 태그·도수 패턴·배합 동판)
+ *  차종은 대표 제안차종 · 차종명 · 추가 제안차종(패턴 · 이 컬러만)을 모두 — 예전에는 추가 제안차종만 찾아지고
+ *  대표 제안차종(HX5)은 일반 검색어로 안 찾아졌다 */
 export function patternHay(p) {
   const a = (p && p.pattern) || {}, w = (p && p.work) || {}, lb = (p && p.label) || {};
-  return [a.code, a.name, a.nameKo, p.projectName, p.client, lb.type,
+  return [a.code, a.name, a.nameKo, p.project, p.projectName, p.client, lb.type,
     (a.tags || []).join(" "), (w.plate || []).join(" "), (a.vehicles || []).join(" "), a.developer,
     (p.variations || []).map((v) => [v.colorName, v.colorCode,
       (v.coating || []).map((c) => c.code).join(" "),
@@ -189,7 +191,7 @@ function testPattern(p, t) {
       : low(p.pattern.code).startsWith(t.val);
   }
   if (t.key === "updated") return updatedWithin(p, t.val, Q_NOW);
-  // 개발년도 — 패턴 코드(M-60213-F2 → 2026)에서, 안 되면 개발 년월·가장 이른 작업일 (report-rules.js 와 같은 규칙)
+  // 개발년도 — 패턴 코드(M-60213-F2 → 2026)에서, 안 되면 개발 시점(pattern.devDate)·가장 이른 작업일 (report-rules.js 와 같은 규칙)
   if (t.key === "devyear") return String(devInfo(p).year || "") === t.val.replace(/년$/, "");
   if (t.key === "developer") return low((p.pattern || {}).developer) === t.val;
   return true;
@@ -274,11 +276,11 @@ export function hasToken(raw, token) {
 }
 
 export const QUERY_HELP =
-  "검색 문법 — #태그  @프로젝트  plate:26_015  color:E3940  status:가승인\n" +
+  "검색 문법 — #태그  @차종  plate:26_015  color:E3940  status:가승인\n" +
   "고객사 client:현대자동차 · 계열 code:G · 작업장소 place:API · 도수 layers:2\n" +
   "있음 has:사진/배합/동판/메모/태그/상태/고객 · 날짜 date:2026-10 / date:>2026-09-01 · 수정:7 (7일 이내)\n" +
   "개발년도 개발년도:2026 · 담당자 담당자:이름 · 제안 차종 차종:HX5 · 도장 컬러 도장:C-1001\n" +
-  "한글로도: 상태:보류 · 고객:가온 · 동판:26_015 · 컬러:블랙 · 장소:1공장 · 계열:G · 도수:2 · 태그:우드 · 프로젝트:HX5\n" +
+  "한글로도: 상태:보류 · 고객:가온 · 동판:26_015 · 컬러:블랙 · 장소:1공장 · 계열:G · 도수:2 · 태그:우드\n" +
   "별점 ★3 · ★3+ · rating:0(없음) · 깃발 flag:on/off\n" +
   "앞에 - 를 붙이면 제외 (예: #컬러세미나 -@MQ5) · 공백이 있는 태그는 #\"메탈 브라운\"";
 

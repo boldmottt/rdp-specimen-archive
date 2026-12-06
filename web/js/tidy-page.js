@@ -13,8 +13,9 @@ import { $, $$, App, byId, clone, confirmDialog, esc, toast, vName } from "./cor
 import { saveMany, reportSave } from "./save-many.js";
 import { setView } from "./views.js";
 import {
-  FIELDS, FIELD, CHECKS, findMatches, applyReplace, clusterValues, valueCounts, mergeValues, tagUsage, qualityIssues, tidySpaces, restoreDoc,
+  FIELDS, FIELD, CHECKS, findMatches, applyReplace, clusterValues, valueCounts, mergeValues, tagUsage, qualityIssues, tidySpaces, restoreDoc, oddStatus,
 } from "./tidy-rules.js";
+import { STATUS_ORDER } from "./table-rules.js";
 
 const S = {
   tab: "check", scope: null,
@@ -24,6 +25,11 @@ const S = {
 };
 
 const scoped = () => App.patterns.filter((p) => !S.scope || S.scope === "all" || p.project === S.scope);
+/** 상태를 기본 목록에 없는 값으로 바꾸려 할 때 확인 창에 덧붙이는 말(막지는 않는다 — CSV 가져오기 · 칸반의 상태 칸 추가와 같은 규칙) */
+const oddStatusNote = (vals) => {
+  const odd = [...new Set(vals.map((x) => String(x || "").trim()).filter(oddStatus))];
+  return odd.length ? `\n\n※ ${odd.map((x) => `'${x}'`).join(", ")}: 기본 상태(${STATUS_ORDER.join("·")})가 아니에요 — 승인 집계에 들지 않고 상태 순 정렬에서 뒤로 갑니다.` : "";
+};
 const pLabel = (pid, vid) => {
   const p = byId(pid);
   if (!p) return esc(pid);
@@ -75,7 +81,7 @@ function checkHTML() {
     const n = list.length;
     const pids = [...new Set(list.map((x) => x.pid).filter(Boolean))];
     const act = !n ? "" : c.key === "space" ? `<button type="button" class="tool" data-fix="space">공백 정리 (${pids.length}개 시편)</button>`
-      : c.key === "similar" ? `<button type="button" class="tool" data-tab="merge">값 통일로</button>`
+      : c.key === "similar" || c.mergeField ? `<button type="button" class="tool" data-tab="merge"${c.mergeField ? ` data-mf="${c.mergeField}"` : ""}>값 통일로</button>`
       : c.query ? `<button type="button" class="tool" data-q="${esc(c.query)}">목차에서 보기</button>` : "";
     return `<details class="td-check lv-${c.level}${n ? "" : " ok"}"${n && c.level !== "info" ? " open" : ""}>
         <summary><b>${esc(c.label)}</b><span class="td-n">${n ? n : "없음 ✓"}</span>${act}</summary>
@@ -139,7 +145,7 @@ function paintFr() {
     on.forEach((m) => { if (!by.has(m.pid)) by.set(m.pid, []); by.get(m.pid).push(m.slot); });
     const opts = { ...S.fr };
     run([...by].map(([pid, slots]) => ({ pid, label: byId(pid).pattern.code, mutate: (d) => applyReplace(d, slots, opts) })),
-      `"${S.fr.find}" → "${S.fr.repl}" (${on.length}곳)`);
+      `"${S.fr.find}" → "${S.fr.repl}" (${on.length}곳)` + oddStatusNote(on.filter((m) => m.field === "status").map((m) => m.after)));
   };
 }
 function bindFr() {
@@ -184,7 +190,7 @@ function bindMerge(root) {
     if (!from.length) return;
     const pids = scoped().filter((p) => mergeValues(JSON.parse(JSON.stringify(p)), k, from, to)).map((p) => p.id);
     run(pids.map((pid) => ({ pid, label: byId(pid).pattern.code, mutate: (d) => mergeValues(d, k, from, to) })),
-      `${FIELD[k].label}: ${from.map((x) => `"${x}"`).join(", ")} → "${to}"`);
+      `${FIELD[k].label}: ${from.map((x) => `"${x}"`).join(", ")} → "${to}"` + (k === "status" ? oddStatusNote([to]) : ""));
   };
   const clusters = clusterValues(scoped(), k);
   $$("[data-cl]", root).forEach((b) => (b.onclick = () => {
@@ -255,7 +261,7 @@ function paint() {
   else if (S.tab === "fr") { body.innerHTML = frHTML(); bindFr(); }
   else if (S.tab === "merge") { body.innerHTML = mergeHTML(); bindMerge(body); }
   else { body.innerHTML = tagsHTML(); bindTags(body); }
-  $$("[data-tab]", body).forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.tab = b.dataset.tab; paint(); }));
+  $$("[data-tab]", body).forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.tab = b.dataset.tab; if (b.dataset.mf) S.mergeField = b.dataset.mf; paint(); }));
 }
 
 export function renderTidy() {
@@ -263,6 +269,7 @@ export function renderTidy() {
   if (S.scope === null) S.scope = App.project || "all";
   LAST = null;   // 되돌리기는 이 화면에 있는 동안만 — 다른 화면에서 고친 뒤 돌아와 되돌리면 그 사이 고친 것까지 덮을 수 있다
   const projects = [...new Set(App.patterns.map((p) => p.project).filter(Boolean))].sort();
+  if (S.scope !== "all" && !projects.includes(S.scope)) S.scope = "all";   // 그 사이 없어진 차종이면 '전체'로 — 빈 결과를 '문제 없음 ✓'처럼 보이지 않게
   $("#view").innerHTML = `<div class="wrap tidy-page">
       <div class="pl-head"><h1>정리 도구</h1>
         <span class="pl-sub">빈 칸·갈라진 값·태그를 한 화면에서 — 고친 시편은 [이력]에서 되돌릴 수 있어요</span></div>

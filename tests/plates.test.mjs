@@ -42,3 +42,11 @@ test("검색 — 동판·종류·패턴 코드·컬러", () => {
   assert.deepEqual(lots("브라운"), ["26_001", "26_002", "26_009"]);
   assert.equal(lots("").length, 3);
 });
+
+test("동판을 쓰는 첫 컬러 id — 동판 대장에서 그 컬러로 연다", () => {
+  const pats = [{ id: "A", project: "P", pattern: { code: "W01" }, work: { plate: ["26_100"] },
+    variations: [{ id: "v01", colorName: "흰색" }, { id: "v02", colorName: "검정", layerPlates: { "1도": "26_200" } }] }];
+  const m = archivePlateUse(pats);
+  assert.equal(m.get("26_200")[0].vid, "v02");
+  assert.equal(m.get("26_100")[0].vid, "", "공통 동판만 쓰면 빈 값(첫 컬러로 연다)");
+});

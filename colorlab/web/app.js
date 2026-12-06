@@ -5,6 +5,9 @@
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const MATTING = "소광제";
+  // 잉크 마스터의 종류 — 신나 · 경화제는 늘 투명(색값 없음). 배합 잉크 칩 · 추천 · 검증 세트에는 넣지 않는다
+  const ADD_KINDS = ["신나", "경화제"];
+  const isInk = (i) => i.name !== MATTING && !ADD_KINDS.includes(i.kind);
   const SURFACES = ["경면", "패브릭엠보", "엠보사출", "무도장", "기타"];
   const MEAS = [["solid", "은폐 도막 (꾸덕하게 바른 것)"], ["white_bg", "바탕 A (흰 카드 등)"], ["on_white", "바탕 A + 잉크"], ["black_bg", "바탕 B (검정 카드 등)"], ["on_black", "바탕 B + 잉크"]];
   const REGION = { substrate: "바탕", layer1: "1도", layer2: "2도 단독", overlap: "1도 + 2도 겹침", average: "면적 평균 (측색기 시야)" };
@@ -181,7 +184,7 @@
     return `<div class="cl-recipe"><label class="cl-f wide"><span>${esc(label)} <em>잉크 g — 예: WH 20, YE 6, RD 3</em></span>
       <input data-k="${esc(k)}.inks" data-recipe-k="${esc(k)}" value="${esc(val(`${k}.inks`, d.inks || ""))}" placeholder="잉크 g (쉼표로 구분)" autocomplete="off">
       <small class="cl-rhint" data-rhint="${esc(k)}">${recipeHint(val(`${k}.inks`, d.inks || ""))}</small>
-      <span class="cl-inkpick">${((S.lib && S.lib.inks) || []).filter((i) => i.name !== MATTING).map((i) => `<button type="button" class="cl-chip${inkReady(i.name) ? "" : " off"}" data-addink="${esc(k)}" data-ink="${esc(i.short_name || i.name)}" title="${inkReady(i.name) ? "눌러서 배합에 넣기" : "지금 모드로 계산할 수 없는 잉크"}">${esc(i.short_name || i.name)}</button>`).join("")}</span></label>
+      <span class="cl-inkpick">${((S.lib && S.lib.inks) || []).filter(isInk).map((i) => `<button type="button" class="cl-chip${inkReady(i.name) ? "" : " off"}" data-addink="${esc(k)}" data-ink="${esc(i.short_name || i.name)}" title="${inkReady(i.name) ? "눌러서 배합에 넣기" : "지금 모드로 계산할 수 없는 잉크"}">${esc(i.short_name || i.name)}</button>`).join("")}</span></label>
       <div class="cl-pcts">
         <label class="cl-f sm"><span>소광제 %</span><input data-k="${esc(k)}.mat" type="number" step="0.1" min="0" value="${esc(val(`${k}.mat`, d.mat ?? 0))}"></label>
         <label class="cl-f sm"><span>신나 %</span><input data-k="${esc(k)}.thin" type="number" step="1" min="0" value="${esc(val(`${k}.thin`, d.thin ?? 30))}"></label>
@@ -489,7 +492,7 @@
 
   // ------------------------------------------------------------------ 탭: 배합 추천
   function inkChecks(prefix, defOn) {
-    const inks = ((S.lib && S.lib.inks) || []).filter((i) => i.name !== MATTING);
+    const inks = ((S.lib && S.lib.inks) || []).filter(isInk);
     if (!inks.length) return `<p class="cl-note">라이브러리에 잉크가 없습니다.</p>`;
     return `<div class="cl-inks">${inks.map((i) => {
       const k = `${prefix}:${i.name}`;
@@ -505,7 +508,7 @@
     const i = ((S.info && S.info.inks) || []).find((x) => x.name === name);
     return !!(i && (i.clear || ((i.status || {})[`${S.mode}_tri`] || {}).ok || ((i.status || {})[`${S.mode}_spec`] || {}).ok));
   };
-  const checkedInks = (prefix, defOn) => ((S.lib && S.lib.inks) || []).filter((i) => i.name !== MATTING && val(`${prefix}:${i.name}`, defOn(i))).map((i) => i.name);
+  const checkedInks = (prefix, defOn) => ((S.lib && S.lib.inks) || []).filter((i) => isInk(i) && val(`${prefix}:${i.name}`, defOn(i))).map((i) => i.name);
 
   function viewRecommend() {
     const under = !!val("under", false);
@@ -809,11 +812,12 @@
       <div class="cl-cardrow"><span class="cl-note">기본 카드값 (새 잉크에 자동으로 들어가고, 바탕으로도 고를 수 있음)</span>
         ${measCell("settings.cards.white", "흰 카드")}${measCell("settings.cards.black", "검정 카드")}
         <button class="cl-btn ghost sm" id="cards-all"${cards.white || cards.black ? "" : " disabled"}>모든 잉크에 적용</button></div>
-      ${(L.inks || []).map((ink, i) => `<div class="cl-inkcard">
+      ${(L.inks || []).map((ink, i) => { const add = ADD_KINDS.includes(ink.kind), clear = !!ink.clear || add; return `<div class="cl-inkcard">
         <div class="cl-inkhead">
           <input class="cl-name" data-p="inks.${i}.name" value="${esc(ink.name)}" placeholder="정식 제품명 (예: 200YE-D)" aria-label="정식 제품명">
-          <label class="cl-check"><input type="checkbox" data-p="inks.${i}.clear" data-type="bool" data-re="1"${ink.clear ? " checked" : ""}> 투명 (CL 등 색 없음)</label>
-          ${ink.clear ? "" : `<label class="cl-f xs"><span>경화제 %</span><input type="number" data-p="inks.${i}.cal.hardener_pct" data-type="num" value="${esc(ink.cal?.hardener_pct ?? 20)}"></label>
+          ${add ? `<span class="cl-addkind" title="신나 · 경화제는 색이 없어 늘 투명으로 계산합니다 (측정값 · DB 연결 없음)">${esc(ink.kind)} · 투명</span>`
+            : `<label class="cl-check"><input type="checkbox" data-p="inks.${i}.clear" data-type="bool" data-re="1"${ink.clear ? " checked" : ""}> 투명 (CL 등 색 없음)</label>`}
+          ${clear ? "" : `<label class="cl-f xs"><span>경화제 %</span><input type="number" data-p="inks.${i}.cal.hardener_pct" data-type="num" value="${esc(ink.cal?.hardener_pct ?? 20)}"></label>
           <label class="cl-f xs"><span>신나 %</span><input type="number" data-p="inks.${i}.cal.thinner_pct" data-type="num" value="${esc(ink.cal?.thinner_pct ?? 30)}"></label>
           <label class="cl-f xs"><span>찍은 동판</span><select data-p="inks.${i}.cal.plate"><option value=""></option>${lots.map((l) => `<option${ink.cal?.plate === l ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
           <label class="cl-f date"><span>측정일</span><input type="date" data-p="inks.${i}.cal.measured_on" value="${esc(ink.cal?.measured_on || "")}"></label>
@@ -822,14 +826,19 @@
           <div class="grow"></div><span class="cl-status-tags">${inkStatus(ink.name)}</span>
           <button class="cl-x" data-del="inks.${i}" title="삭제">×</button></div>
         <div class="cl-identity">
+          <label class="cl-f"><span>업체 <em>아카이브가 이 이름으로 묶음</em></span><input data-p="inks.${i}.vendor" value="${esc(ink.vendor || "")}" list="cl-vendors" maxlength="40" placeholder="잉크 회사" autocomplete="off"></label>
+          <label class="cl-f cl-kind"><span>종류</span><select data-p="inks.${i}.kind" data-re="1" aria-label="종류">${[["", "잉크"], ...ADD_KINDS.map((k) => [k, k])].map(([v, t]) => `<option value="${v}"${(ink.kind || "") === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>
           <label class="cl-f"><span>표시 약칭 <em>입력 별칭으로도 인식</em></span><input data-p="inks.${i}.short_name" value="${esc(ink.short_name || "")}" placeholder="YE-D" maxlength="80"></label>
           <label class="cl-f wide"><span>입력 별칭 <em>쉼표로 구분</em></span><input data-p="inks.${i}.aliases" data-type="aliases" value="${esc((ink.aliases || []).join(", "))}" placeholder="현장에서 사용하는 다른 이름"></label>
-          <label class="cl-f"><span>회사 DB 연결 <em>별칭과 별도 지정</em></span><select data-p="inks.${i}.db_ink" aria-label="회사 DB 연결">
-            <option value="">연결 안 함 (DB 전송 차단)</option>${DB_CODES().map((code) => `<option value="${code}"${(ink.db_ink ?? (DB_CODES().includes(ink.name) ? ink.name : "")) === code ? " selected" : ""}>${code}</option>`).join("")}</select></label>
+          ${add ? `<p class="cl-note cl-kindnote">${esc(ink.kind)}의 양은 배합의 ${ink.kind === "신나" ? "신나" : "경화"} 칸에 적어요 — 회사 DB 잉크 칸과 잇지 않습니다.</p>`
+            : `<label class="cl-f"><span>회사 DB 연결 <em>별칭과 별도 지정</em></span><select data-p="inks.${i}.db_ink" aria-label="회사 DB 연결">
+            <option value="">연결 안 함 (DB 전송 차단)</option>${DB_CODES().map((code) => `<option value="${code}"${(ink.db_ink ?? (DB_CODES().includes(ink.name) ? ink.name : "")) === code ? " selected" : ""}>${code}</option>`).join("")}</select></label>`}
         </div>
-        ${ink.clear ? "" : `<div class="cl-measrow">${MEAS.map(([k, t]) => measCell(`inks.${i}.cal.${k}`, t)).join("")}</div>`}
-      </div>`).join("")}
+        ${clear ? "" : `<div class="cl-measrow">${MEAS.map(([k, t]) => measCell(`inks.${i}.cal.${k}`, t)).join("")}</div>`}
+      </div>`; }).join("")}
+      <datalist id="cl-vendors">${[...new Set((L.inks || []).map((x) => String(x.vendor || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)).map((v) => `<option value="${esc(v)}"></option>`).join("")}</datalist>
       <button class="cl-btn ghost" id="add-ink">+ 잉크</button>
+      <p class="cl-note"><b>업체</b>를 적으면 아카이브 배합 탭의 잉크 태그가 업체별로 묶입니다. <b>종류</b>가 신나 · 경화제면 늘 투명(색값 없음)으로 계산하고, 배합 잉크 칩 · 추천에는 나오지 않습니다.</p>
       <p class="cl-note">저장하면 아카이브와 컬러연구소가 같은 별칭을 사용합니다. 대소문자·앞뒤 공백은 무시하며, 같은 제품의 정식명과 별칭 중량은 합산합니다. 다른 제품과 이름·별칭·DB 연결은 중복할 수 없습니다. 기존 정식명 변경 대신 약칭을 지정하세요. DB 연결은 제품을 확인한 뒤 지정하며 과거 DB 행은 자동 변경하지 않습니다.</p></div>
 
     <div class="cl-card" id="lib-subs"><h3>도장 시편 (바탕) <small>${(L.substrates || []).length}개</small></h3>
@@ -1132,7 +1141,7 @@
     $("#cards-all").onclick = () => {
       const c = E().settings.cards;
       if (!confirm("모든 잉크의 흰·검정 카드 값을 기본 카드값으로 바꿀까요?")) return;
-      (E().inks || []).filter((i) => !i.clear).forEach((i) => { i.cal = i.cal || {}; if (c.white) i.cal.white_bg = clone(c.white); if (c.black) i.cal.black_bg = clone(c.black); });
+      (E().inks || []).filter((i) => !i.clear && !ADD_KINDS.includes(i.kind)).forEach((i) => { i.cal = i.cal || {}; if (c.white) i.cal.white_bg = clone(c.white); if (c.black) i.cal.black_bg = clone(c.black); });
       markDirty(); render();
     };
     $("#save").onclick = saveLibrary;

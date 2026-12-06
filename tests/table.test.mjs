@@ -20,6 +20,14 @@ test("보이는 값 — 작업자는 컬러 값 우선", () => {
   assert.equal(COL.rating.get(P1, P1.variations[0]), "★★★");
 });
 
+test("보이는 값 — 동판: 도수별 동판(빈 칸은 빼고), 없으면 공통 동판 목록 (CSV 내보내기와 같은 규칙)", () => {
+  const p = { work: { plate: ["00_001", "00_002"] } };
+  assert.equal(COL.plates.get(p, { layerPlates: { "1도": "00_001", "2도": "00_002" } }), "1도=00_001 2도=00_002");
+  assert.equal(COL.plates.get(p, { layerPlates: { "1도": "", "2도": "00_002" } }), "2도=00_002", "빈 도수 동판은 '1도='로 보이지 않는다");
+  assert.equal(COL.plates.get(p, { layerPlates: { "1도": " " } }), "00_001, 00_002", "도수별 동판이 모두 비면 공통 동판");
+  assert.equal(COL.plates.get(p, {}), "00_001, 00_002");
+});
+
 test("정렬 — 숫자 섞인 코드 자연 정렬 · 빈 값은 뒤 · 내림차순", () => {
   const rows = tableRows([P1, P2]);
   assert.deepEqual(sortRows(rows, "colorCode", "asc").map((r) => r.v.colorCode), ["K-1", "K-2", "K-10"]);
@@ -40,6 +48,13 @@ test("칸 고치기 — 컬러 칸·공통 칸·작업자(컬러 값 우선)·�
   assert.deepEqual([d.work.worker, d.variations[1].work.worker], ["김", "최"]);
   applyCell(d, "v1", "worker", "이");                     // v1 은 공통값을 고친다
   assert.equal(d.work.worker, "이");
+  assert.equal(applyCell(d, "v2", "worker", "이"), true);  // 컬러 값을 공통값과 같게 → 덮어쓰기를 지운다
+  assert.equal(d.variations[1].work, undefined);
+  d = clone(P1);
+  applyCell(d, "v2", "worker", "");                        // 비우면 공통값을 따른다
+  assert.equal(d.variations[1].work, undefined);
+  assert.equal(COL.worker.get(d, d.variations[1]), "김");
+  d = clone(P1);
   assert.equal(applyCell(d, "v1", "tags", "우드, 엠보"), true);
   assert.deepEqual(d.pattern.tags, ["우드", "엠보"]);
   assert.throws(() => applyCell(d, "v1", "code", "X"));
@@ -71,10 +86,13 @@ test("공통값 칸 표시 — 고객·태그·상속한 작업자는 공통, �
   assert.equal(isShared(C.client, P2, P2.variations[0]), false);   // 컬러 하나뿐
 });
 
-test("입력 도우미 — 많이 쓴 값 순, 날짜·태그 칸은 없음", async () => {
-  const { suggestValues } = await import("../web/js/table-rules.js");
-  const ps = [P1, P2, { ...P2, id: "C", variations: [{ id: "v1", status: "승인" }] }];
-  assert.deepEqual(suggestValues(ps, "status"), ["승인", "샘플"]);
+test("입력 도우미 — 많이 쓴 값 순, 날짜·태그 칸은 없음 · 상태는 기본 순서가 먼저", async () => {
+  const { suggestValues, statusChoices, STATUS_ORDER } = await import("../web/js/table-rules.js");
+  const ps = [P1, P2, { ...P2, id: "C", variations: [{ id: "v1", status: "승인" }] },
+    { ...P2, id: "D", work: { worker: "박" }, variations: [{ id: "v1", status: "재작업" }, { id: "v2", status: "재작업" }] }];
+  assert.deepEqual(suggestValues(ps, "worker"), ["박", "김"], "많이 쓴 값 순");
+  assert.deepEqual(suggestValues(ps, "status"), STATUS_ORDER.concat(["재작업"]), "기본 상태 다음에 아카이브에서 쓰는 다른 값");
+  assert.deepEqual(statusChoices(ps), suggestValues(ps, "status"), "편집기·시편 화면과 같은 목록");
   assert.deepEqual(suggestValues(ps, "date"), []);
   assert.deepEqual(suggestValues(ps, "tags"), []);
 });

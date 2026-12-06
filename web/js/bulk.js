@@ -10,9 +10,11 @@
  * 되돌리기: 이 파일을 지우고 catalog.js 의 선택 관련 3줄(체크박스·선택 바·bindPicks)을 빼면 원상복구.
  * 데이터는 PUT 저장이라 서버 _backup 에 이전 파일이 남는다(자동 백업).
  */
-import { $, App, apiPut, byId, clone, esc, markSaved, revOf, toast, vName } from "./core.js";
+import { $, App, apiPut, byId, clone, deriveId, esc, markSaved, remapPid, revOf, toast } from "./core.js";
 import { applySpec, BULK_HINT, csvRows, csvText, scopeVids } from "./bulk-rules.js";
 import { workOf } from "./work.js";
+import { statusChoices } from "./table-rules.js";
+import { valueCounts } from "./facets.js";
 
 let lastPick = -1;          // Shift 범위 선택의 시작점 (지금 보이는 순서 기준)
 
@@ -46,7 +48,7 @@ export function selectionBarHTML() {
     `<button class="tool" id="bulk-open">일괄 편집</button>` +
     `<button class="tool" id="sel-compare" title="고른 시편의 컬러를 나란히 (최대 4개)">나란히 비교</button>` +
     `<button class="tool" id="sel-clear">선택 해제</button>` +
-    `<span class="selhint">Shift 로 범위 · Cmd/Ctrl 로 하나씩</span></div>`;
+    `<span class="selhint">✓ 누를 때마다 넣고 빼기 · Shift+클릭으로 범위</span></div>`;
 }
 
 
@@ -73,7 +75,8 @@ function plan(spec, hitsOf) {
 /** 일괄 편집 대화상자. hitsOf(pid) = 지금 검색에 걸린 컬러 id 배열(없으면 null) */
 export function openBulkDialog(rerender, hitsOf) {
   if (!App.sel.size) { toast("먼저 시편을 선택하세요"); return; }
-  const statuses = [...new Set(App.patterns.flatMap((p) => (p.variations || []).map((v) => v.status)).filter(Boolean))];
+  const statuses = statusChoices(App.patterns);   // 기본 상태 먼저 — 편집기 · 시편 화면 · 표와 같은 목록
+  const workers = valueCounts(App.patterns, (p) => [(p.work || {}).worker, ...(p.variations || []).map((v) => (v.work || {}).worker)]).map((x) => x.val);
   const projects = [...new Set(App.patterns.map((p) => p.project).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
   let dlg = $("#bulk-dlg");
@@ -93,7 +96,8 @@ export function openBulkDialog(rerender, hitsOf) {
         <label>상태<input name="status" list="bulk-status" placeholder="비우면 그대로">
           <datalist id="bulk-status">${statuses.map((x) => `<option value="${esc(x)}">`).join("")}</datalist></label>
         <label>Rev<input name="rev" placeholder="비우면 그대로"></label>
-        <label>작업자<input name="worker" placeholder="비우면 그대로"></label>
+        <label>작업자<input name="worker" list="bulk-worker" placeholder="비우면 그대로" autocomplete="off">
+          <datalist id="bulk-worker">${workers.map((x) => `<option value="${esc(x)}">`).join("")}</datalist></label>
         <label>양산 일정<input name="sop" placeholder="비우면 그대로"></label>
         <label>태그 추가<input name="tagsAdd" placeholder="쉼표로 구분"></label>
         <label>태그 제거<input name="tagsRemove" placeholder="쉼표로 구분"></label>
@@ -121,11 +125,22 @@ export function openBulkDialog(rerender, hitsOf) {
   });
 
   const pv = () => {
-    const ps = plan(read(), hitsOf);
+    const spec = read();
+    const ps = plan(spec, hitsOf);
     const changed = ps.reduce((a, x) => a + x.n, 0);
     const hidden = ps.hidden ? ` · 선택한 ${ps.hidden}개는 지금 목록에 없어 컬러 항목은 빠집니다` : "";
+    // 작업자는 시편 공통값을 바꾼다 — 작업자를 따로 적은 컬러는 그 값이 먼저라 그대로 보인다(work.js workOf). 미리 알린다
+    const own = spec.worker ? [...App.sel].map(byId).filter(Boolean)
+      .reduce((a, p) => a + (p.variations || []).filter((v) => { const w = String(((v && v.work) || {}).worker || "").trim(); return w && w !== spec.worker; }).length, 0) : 0;
+    const ownNote = own ? ` · 작업자를 따로 적은 컬러 ${own}개는 그 값이 그대로 보입니다(컬러 값이 먼저 — 시편 화면에서 고칩니다)` : "";
+    // 대표 제안차종을 바꾸면 파일 ID(이미지 폴더 이름)도 따라 바뀐다 — 미리 알리고, 이미 있는 ID 는 막힌다고 보여 준다
+    const moves = ps.map((x) => ({ x, nid: x.doc.project !== x.p.project ? deriveId(x.doc.project, (x.doc.pattern || {}).code) : "" }))
+      .filter((m) => m.nid && m.nid !== m.x.p.id);
+    const clash = moves.filter((m) => byId(m.nid));
+    const ids = moves.length ? ` · 파일 ID ${moves.length}개도 함께 바뀝니다${clash.length
+      ? ` (이미 있는 ID라 못 바꾸는 시편 ${clash.length}개: ${clash.map((m) => m.nid).join(", ")})` : ""}` : "";
     $("#bulk-pv").textContent = ps.length
-      ? `${ps.length}개 시편 · ${changed}칸이 바뀝니다${hidden}`
+      ? `${ps.length}개 시편 · ${changed}칸이 바뀝니다${ids}${hidden}${ownNote}`
       : (ps.hidden
         ? `선택한 ${ps.hidden}개 시편이 지금 목록에 없습니다 — 검색을 지우거나 '모든 컬러'를 고르세요`
         : "바뀌는 칸이 없습니다 (값을 적어 주세요)");
@@ -147,13 +162,22 @@ export function openBulkDialog(rerender, hitsOf) {
     // 패턴당 PUT 1회, 순차. 저장할 때마다 rev 가 올라가므로 반드시 응답의 새 rev 를 반영한다.
     for (const { p, doc } of ps) {
       try {
-        const r = await apiPut(`/api/patterns/${encodeURIComponent(p.id)}`, doc, revOf(p));
+        // 대표 제안차종을 바꾸면 ID(파일 이름)도 따라 바꾼다 — 편집기에서 바꾼 것과 같게.
+        //   그대로 두면 ID 와 화면 값이 어긋나, 옛 대표 제안차종으로 같은 코드의 새 시편을 만들 때 '이미 있습니다'가 났다
+        const nid = doc.project !== p.project ? deriveId(doc.project, (doc.pattern || {}).code) : "";
+        const rename = nid && nid !== p.id ? nid : "";
+        if (rename && byId(rename)) throw new Error(`'${rename}' 시편이 이미 있어 대표 제안차종을 바꾸지 못했습니다`);
+        const id = rename || p.id;
+        doc.id = id;
+        const r = await apiPut(`/api/patterns/${encodeURIComponent(id)}`, doc, revOf(p), false, rename ? p.id : "");
         const saved = markSaved(doc, r);
+        if (r.renamedFrom) saved.renamedFrom = r.renamedFrom; else delete saved.renamedFrom;
         saved._sel = p._sel;
         saved._mtime = Date.now();
         const i = App.patterns.findIndex((x) => x.id === p.id);
         if (i >= 0) App.patterns[i] = saved;
         App.sel.delete(p.id);
+        if (rename) remapPid(p.id, id);     // 바구니·코멘트·비교 목록이 새 ID 를 따라가게
         ok++;
       } catch (e) {
         failedPids.push(p.id);
@@ -177,7 +201,7 @@ export function openBulkDialog(rerender, hitsOf) {
 
 /** 지금 목록(검색에 걸린 것)을 CSV 로 내려받는다. vidsOf(pid) = 걸린 컬러 id */
 export function downloadCsv(list, vidsOf) {
-  const rows = csvRows(list, vidsOf, vName, workOf);   // 컬러별 유효 작업정보까지 내보낸다
+  const rows = csvRows(list, vidsOf, workOf);   // 컬러별 유효 작업정보까지 내보낸다
   if (rows.length <= 1) { toast("내보낼 시편이 없습니다"); return; }
   const d = new Date();
   const pad = (n) => String(n).padStart(2, "0");

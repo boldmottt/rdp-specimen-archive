@@ -421,7 +421,7 @@ a:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible,
 .mini-btn:hover{border-color:var(--ink);color:var(--ink)}
 .mini-btn.danger:hover{border-color:var(--ng);color:var(--ng)}
 .mix-edit{width:100%;border-collapse:collapse;font-size:11px}
-.mix-edit th{font-size:10.5px;color:var(--ink-3);font-weight:500;padding:0 3px 5px;text-align:center}
+.mix-edit th{font-size:10.5px;color:var(--ink-3);font-weight:500;padding:0 3px 5px;text-align:center;white-space:nowrap}
 .mix-edit td{padding:2px 1px}
 .mix-edit input,.mix-edit select{width:100%;border:1px solid var(--line);border-radius:5px;padding:5px 3px;font:inherit;font-size:11px;text-align:center;font-family:var(--mono)}
 .mix-edit input:focus,.mix-edit select:focus{border-color:var(--ink);outline:none}
@@ -599,7 +599,7 @@ a:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible,
 .pp-skip{color:#8d9198}
 .mix-edit td.mix-set{font-family:var(--mono);font-size:10.5px;color:var(--ink-2);white-space:nowrap;line-height:1.25}
 .mix-edit td.mix-set i{display:block;font-style:normal;font-weight:600;color:#141517}
-.mix-edit td.mix-set.empty{color:var(--ink-3)}
+.mix-edit td.mix-set.empty{color:var(--warn);background:var(--warn-bg)}
 .pp-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:10px}
 
 /* 제안서 스펙 표 (5항목) */
@@ -648,15 +648,10 @@ textarea.inline-input{min-height:64px;resize:vertical}
 /* 도수별 동판 */
 .plate-chip{border:1px solid var(--line-2);background:#fff;border-radius:999px;padding:2px 9px;font-size:11px;font-family:var(--mono);color:var(--ink-2);cursor:pointer;white-space:nowrap}
 .plate-chip:hover{border-color:var(--ink);color:var(--ink)}
-.layer-plates{display:flex;flex-direction:column;gap:6px;margin:0 0 12px;align-items:stretch}
-.layer-plates label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--ink-3)}
-.layer-plates input{width:96px;border:1px solid var(--line-2);border-radius:6px;padding:4px 6px;font:inherit;font-size:11px;font-family:var(--mono)}
 .mixgroup h4{gap:8px}
 .plate-info{width:16px;height:16px;border-radius:50%;border:1px solid var(--line-2);background:#fff;color:var(--ink-3);font-size:9.5px;font-style:italic;font-family:Georgia,serif;cursor:pointer;display:inline-grid;place-items:center;padding:0}
 .plate-info:hover{border-color:var(--ink);color:var(--ink)}
 .plate-pop li.here a{font-weight:600}
-.lp-head{font-size:11px;color:var(--ink-3);margin-right:4px;align-self:center}
-.lp-head b{font-family:var(--mono);color:var(--ink);font-weight:600}
 .plate-pats{font-family:var(--mono);font-size:11px;color:var(--ink-3);letter-spacing:.02em}
 .plate-pats b{font-weight:500;color:var(--ink-2)}
 .plate-pats b.cur{color:var(--ink);font-weight:700}
@@ -674,11 +669,43 @@ textarea.inline-input{min-height:64px;resize:vertical}
 .itag{border:1px solid var(--line-2);background:#fff;border-radius:999px;padding:3px 10px;font-size:11px;font-family:var(--mono);color:var(--ink-2);cursor:pointer;transition:.12s}
 .itag:hover{border-color:var(--ink);color:var(--ink)}
 .itag.on{background:#efece5;border-color:var(--ink);color:var(--ink);font-weight:600}
-.ink-tags #ink-new{border:1px dashed var(--line-2);background:#fff;border-radius:999px;padding:3px 10px;font-size:11px;width:96px;color:var(--ink)}
+.ink-tags #ink-new{border:1px dashed var(--line-2);background:#fff;border-radius:999px;padding:3px 10px;font-size:11px;width:150px;color:var(--ink)}  /* 자리표시 '+ 정식명 또는 별칭'이 잘리지 않게 */
 .ink-tags #ink-new:focus{outline:none;border-style:solid;border-color:var(--ink)}
-.ink-note{font-size:12px;color:var(--ink-3);line-height:1.6;margin:-4px 0 12px}
-.ink-note b{color:var(--ink-2);font-weight:600}
 .it-sep{width:1px;height:16px;background:var(--line-2);margin:0 2px}
+/* 잉크 태그 순서 바꾸기 — [잉크 마스터] [순서 바꾸기]는 줄 끝에 붙어 다닌다(줄이 넘쳐도 둘이 갈라지지 않게).
+   바꾸는 동안은 점선 테두리 · 손잡이 점 · 끌 때 반투명 */
+.ink-tags .it-tools{display:inline-flex;align-items:center;gap:6px;margin-left:auto;white-space:nowrap}
+/* 잉크 태그 — 업체 묶음 (잉크 마스터의 업체). 업체 이름을 누르면 통째로 접고 편다 */
+.ink-group{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 5px;max-width:100%;padding:3px 7px 3px 3px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.ink-group.shut{padding-right:3px;background:transparent;border-style:dashed}
+.ink-group.nov{background:transparent}
+.ig-head{display:inline-flex;align-items:center;gap:5px;border:0;background:none;padding:3px 7px;border-radius:7px;font-size:11.5px;font-weight:650;color:var(--ink);cursor:pointer;white-space:nowrap}
+.ig-head:hover{background:var(--surface-2,#f4f3ef)}
+.ig-head:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.ig-caret{display:inline-block;width:9px;font-size:10px;color:var(--ink-3)}
+.ig-n{font-size:10.5px;font-weight:400;color:var(--ink-3)}
+.ig-n b{font-weight:650;color:var(--ink)}
+.ink-group.nov .ig-name{font-weight:500;color:var(--ink-2)}
+.ig-tags{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px}
+.ig-tags[hidden]{display:none}
+.ig-add{display:inline-flex;flex-wrap:wrap;gap:4px 10px;margin-left:2px;padding-left:8px;border-left:1px solid var(--line);font-size:10.5px;color:var(--ink-3)}
+.ig-add span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.ig-fix{margin-left:2px}
+.ig-static{cursor:default}
+.ig-static:hover{background:none}
+.ig-mv{min-width:22px;height:22px;padding:0 4px;border:1px solid var(--line-2);background:var(--surface);border-radius:6px;font-size:13px;line-height:1;color:var(--ink-2);cursor:pointer}
+.ig-mv:hover:not(:disabled){border-color:var(--ink);color:var(--ink)}
+.ig-mv:disabled{opacity:.35;cursor:default}
+.ig-mv:first-of-type{margin-left:4px}
+.ink-tags .it-hint{font-size:11px;color:var(--ink-3);margin-left:auto}
+.ink-tags .mini-btn:disabled{opacity:.4;cursor:default;background:var(--surface);border-color:var(--line-2);color:var(--ink-2)}
+.ink-tags .it-done{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:600}
+.ink-tags .it-done:hover{background:var(--ink);color:#fff;opacity:.88}   /* theme.css 의 .mini-btn:hover 밝은 바탕이 덮지 않게 */
+.ink-tags.sorting{border-style:dashed;border-color:var(--ink-3);background:#fff}
+.ink-tags.sorting .itag{display:inline-flex;align-items:center;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.ink-tags.sorting .itag::before{content:"";flex:none;width:5px;height:9px;margin-right:6px;background:radial-gradient(circle,currentColor 0 .9px,transparent 1.2px) 0 0/2.5px 3px;opacity:.55}
+.ink-tags.sorting .itag.dragging{cursor:grabbing;opacity:.55;border-style:dashed;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.ink-tags.sorting.dragging,.ink-tags.sorting.dragging *{cursor:grabbing}
 /* LAB */
 .lab-cell{padding:2px 4px}
 .lab-btn{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line);background:#fff;border-radius:7px;padding:3px 6px;cursor:pointer;font-size:9.5px;color:var(--ink-2);font-family:var(--mono);min-width:108px;text-align:left}
@@ -687,6 +714,8 @@ textarea.inline-input{min-height:64px;resize:vertical}
 .lab-line{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .labsw{width:11px;height:11px;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.16);flex:none;display:inline-block}
 .labsw.big{width:26px;height:26px;border-radius:5px}
+.labsw.clear{background:repeating-conic-gradient(#d8d4cc 0 25%,#fff 0 50%) 0 0/6px 6px}   /* 투명 — 색값 없음 */
+.labsw.none{background:transparent;box-shadow:none;border:1px dashed var(--ink-3);box-sizing:border-box}   /* 아직 색(LAB) 없음 */
 .lab-edit td{background:#faf9f6;border-top:1px dashed var(--line-2);padding:9px 10px}
 .lab-grid{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
 .lab-block{display:flex;align-items:center;gap:8px}
@@ -694,8 +723,6 @@ textarea.inline-input{min-height:64px;resize:vertical}
 .lab-block label{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--ink-2)}
 .lab-block input{width:54px;border:1px solid var(--line-2);border-radius:5px;padding:3px 5px;font-size:11px;font-family:var(--mono)}
 .lab-block input:focus{outline:none;border-color:var(--ink)}
-.layer-plates .lp-row{display:flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;width:100%}
-.layer-plates .lp-l{font-size:11px;color:var(--ink-2);font-family:var(--mono);width:32px;flex:none}
 .lp-pats{font-size:10.5px;color:var(--ink-2);display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap}
 .lp-pats b{font-family:var(--mono);font-weight:600;color:var(--ink-2)}
 .lp-pats b.cur{color:#141517;background:#efece5;border-radius:4px;padding:0 4px}
@@ -705,7 +732,6 @@ textarea.inline-input{min-height:64px;resize:vertical}
 .lp-db b.cur{color:#141517;background:#efece5;border-radius:4px;padding:0 4px}
 .lp-db i{font-style:normal;font-size:9px;color:var(--ink-3);margin-right:3px}
 .lp-db.empty{color:#b0aca2}
-.layer-plates .lp-k{font-size:9px;letter-spacing:.1em;color:var(--ink-3);text-transform:uppercase}
 /* 편집기 상단 샘플 전환 */
 .drawer-vars{display:flex;align-items:center;gap:6px;padding:0 12px 8px;border-bottom:1px solid var(--line);overflow-x:auto;flex:none;background:#fff}
 .drawer-vars:empty{display:none}
@@ -923,7 +949,7 @@ a.prop-status.ok:hover{background:#fff}
 .batch-compare td small{display:block;font-size:10px;font-weight:650}
 .batch-compare td small.up{color:#b4442c}
 .batch-compare td small.down{color:#2c6cb4}
-.batch-compare td.bc-chg{background:#fff4d6}
+.batch-compare td.bc-chg{background:var(--chg-bg)}
 .batch-compare tr.bc-same td{color:var(--ink-3)}
 
 /* 상세 — 작업일지(PCCS3) 연결 */
@@ -1388,3 +1414,107 @@ h4.rp-sec-h{font-size:13px;color:var(--ink-2)}
 /* 아래 제안서 바가 떠 있으면 마지막 줄 카드·버튼을 가리지 않게 그만큼 여백 */
 body:has(.cartbar.show){padding-bottom:84px}
 @media print{body:has(.cartbar.show){padding-bottom:0}}
+
+/* 배합 표 — 도수 묶음 머리 · 고칠 칸(노랑: DB로 보낼 때 건너뜀 · 빨강: 숫자가 아님) · 잉크 합 · 변경 메모 */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.mix-edit tr.mix-lhead td{padding:12px 4px 5px;border-bottom:1px solid var(--line);text-align:left}
+.mix-lhead .lh{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+.mix-lhead .lh>b{font-family:var(--mono);font-size:12px;color:var(--ink);min-width:28px}
+.mix-lhead .lh-n{color:var(--ink-3);font-size:10.5px}
+.mix-lhead .lp-row{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.mix-lhead .lp-k{font-size:9.5px;letter-spacing:.06em;color:var(--ink-3)}
+.mix-edit .mix-lhead input{width:92px;border-color:var(--line-2);border-radius:6px;padding:4px 6px;text-align:left}
+.mix-edit .mix-lhead input.warn{border-color:var(--warn-dot);background:var(--warn-bg)}
+.mix-edit input.warn{border-color:var(--warn-dot);background:var(--warn-bg)}
+.mix-edit input.bad,.lab-block input.bad{border-color:var(--ng);background:var(--ng-bg);color:var(--ng)}
+.mix-edit td.mix-sum{font-family:var(--mono);font-size:10.5px;color:var(--ink-2);text-align:center;white-space:nowrap;min-width:36px}
+.mix-edit input.mix-change{min-width:130px;text-align:left;font-family:var(--font-sans)}
+/* 배합비 — 칸 아래 작은 글씨(잉크: 잉크 합 대비 % · 첨가제: 다른 단위로 바꾼 값 · 잉크 합 아래: 총량) */
+.mix-edit tr[data-mi] td{vertical-align:top}
+.mix-edit tr[data-mi] td.ck,.mix-edit tr[data-mi] td.mix-sum,.mix-edit tr[data-mi] td.ink-none,.mix-edit tr[data-mi] td.mix-set{padding-top:6px}
+.mix-edit .mx-sub{display:block;height:12px;margin-top:1px;font-size:9.5px;line-height:12px;color:var(--ink-3);font-family:var(--mono);text-align:center;white-space:nowrap}
+.mix-edit td.mix-sum .mx-sub{margin-top:9px}
+/* 앞 배치와 다른 칸(파랑) · 저절로 적은 변경 메모 */
+.mix-edit input.chg{background:var(--chg-bg);border-color:var(--chg-line)}
+.mix-edit input.chg:focus{border-color:var(--ink)}
+.mix-edit input.mix-change.auto{color:var(--ink-2);background:#fafafa}
+/* 잉크 열이 아직 없을 때 · 회사 DB 칸과 연결되지 않은 잉크 */
+.mix-edit th.ink-none{color:var(--ink-3)}
+.mix-edit td.ink-none{font-size:11px;color:var(--ink-3);white-space:nowrap;text-align:left;padding-left:6px;padding-right:10px}
+.ink-nodb{display:inline-block;margin-left:3px;padding:0 3px;border-radius:3px;background:var(--ng-bg);color:var(--ng);font-style:normal;font-size:8.5px;font-weight:600;line-height:13px;vertical-align:1px;cursor:help}
+/* 새로 넣은 줄 — 잠깐 빛난다 */
+.mix-edit tr.flash td{animation:mix-flash 1.8s ease-out}
+@keyframes mix-flash{from{background:var(--chg-bg)}to{background:transparent}}
+@media (prefers-reduced-motion:reduce){.mix-edit tr.flash td{animation:none}}
+/* 배합 탭 맨 위 한 줄(제목 + DB 단추) · 표 아래(도수 추가 · 다른 컬러와 · 도움말) */
+.mix-top{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;margin:-4px 0 8px}
+.mix-title{font-size:14px;font-weight:650;color:var(--ink)}
+.mix-title b{font-family:var(--mono);font-weight:650}
+.mix-top .rdp-bar{margin:0;flex-wrap:wrap}
+.ink-tags .it-err{font-size:11px;color:var(--ng)}
+.mix-actions{display:flex;gap:6px;margin-top:10px}
+.mix-others{display:flex;flex-direction:column;gap:6px;margin-top:14px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:#faf9f6}
+.mix-others .mo-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mix-others .mo-k{font-size:11px;color:var(--ink-3)}
+.mix-others select{border:1px solid var(--line-2);border-radius:7px;padding:4px 8px;font-size:11.5px;background:#fff}
+.mix-help{margin-top:14px;font-size:11.5px;color:var(--ink-3);line-height:1.6}
+.mix-help summary{cursor:pointer;color:var(--ink-2);width:max-content}
+.mix-help ul{margin:6px 0 0;padding-left:18px}
+.mix-help li{margin:2px 0}
+.mix-help b{color:var(--ink-2);font-weight:600}
+/* 편집기가 열려 있으면 알림을 위로 — 아래쪽 배합 줄(지금 적는 줄)을 가리지 않게 */
+.drawer.on ~ .toast{top:84px;bottom:auto;transform:translate(-50%,-12px)}
+.drawer.on ~ .toast.on{transform:translate(-50%,0)}
+.mix-issues{margin:10px 0 0;padding:7px 10px;border:1px solid var(--warn-ring);background:var(--warn-bg);color:var(--warn);border-radius:var(--r-md);font-size:11.5px;line-height:1.5;white-space:pre-line}
+.drawer.wide{width:min(1100px,100vw)}
+/* 상세 「패턴 정보」(오른쪽 칸) — 좁은 칸에 맞게 이름 열을 줄인다 · 배합표 배치 만든 날 */
+.kv.kv-side{grid-template-columns:96px 1fr;font-size:13px}
+.kv.kv-side dt,.kv.kv-side dd{padding:7px 0}
+.mix td small.bdate{display:block;font-size:10px;color:var(--ink-3);font-family:var(--mono);line-height:1.2}
+/* 신나 · 경화제 제품 — 편집기 신나 · 경화 칸 아래 고르기(업체별 묶음) · 상세 배합표 양 아래 작게 */
+.mix-edit select.mx-prod{display:block;width:auto;min-width:100%;max-width:136px;margin-top:2px;padding:2px 1px;font-family:var(--font-sans);font-size:10.5px;text-align:left;color:var(--ink-2);border-color:var(--line-2);background:#fff}
+.mix-edit select.mx-prod.empty{color:var(--ink-3);border-style:dashed}
+.mix-edit select.mx-prod.auto{background:#fafafa;color:var(--ink-2)}
+.mix-edit select.mx-prod.chg{background:var(--chg-bg);border-color:var(--chg-line)}
+.mix-edit select.mx-prod.warn{background:var(--warn-bg);border-color:var(--warn-dot);color:var(--warn)}
+.mix-edit select.mx-prod:focus{border-color:var(--ink);border-style:solid}
+.mix-edit td.mx-wp input{min-width:44px}
+.mix td small.mprod{display:block;font-size:10px;color:var(--ink-3);line-height:1.2;white-space:nowrap;font-family:var(--font-sans)}
+
+/* 잉크 마스터 대화상자 — 업체 · 종류 · 색 (web/js/ink-master.js) */
+.ink-master{width:min(880px,96vw);max-height:90vh;border:1px solid var(--line-2);border-radius:14px;padding:0;color:var(--ink);background:var(--surface);overflow:hidden}
+.ink-master::backdrop{background:rgba(20,21,23,.55)}
+.im-body{display:flex;flex-direction:column;gap:10px;max-height:90vh;padding:18px 20px 16px;box-sizing:border-box}
+.im-top{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px}
+.im-top h3{margin:0;font-size:16px}
+.im-top h3 small{margin-left:6px;font-size:12px;font-weight:400;color:var(--ink-3)}
+.im-only{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:12px;color:var(--ink-2);cursor:pointer}
+.im-hint{margin:0;font-size:11.5px;line-height:1.55;color:var(--ink-3)}
+.im-hint a{text-decoration:underline}
+.im-scroll{flex:1 1 auto;min-height:140px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.im-table{width:100%;min-width:600px;border-collapse:collapse;font-size:12px}
+.im-table th,.im-table td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+.im-table thead th{position:sticky;top:0;z-index:1;background:var(--surface-2,#f4f3ef);font-size:11px;font-weight:600;color:var(--ink-2)}
+.im-table tbody th{font-family:var(--mono);font-size:11.5px;font-weight:500;white-space:nowrap}
+.im-table tbody tr:last-child th,.im-table tbody tr:last-child td{border-bottom:0}
+.im-table input,.im-table select{width:100%;box-sizing:border-box;padding:5px 7px;border:1px solid var(--line-2);border-radius:7px;background:#fff;font-size:12px;color:var(--ink)}
+.im-table input:focus,.im-table select:focus{outline:none;border-color:var(--ink)}
+.im-table input.bad{border-color:var(--ng);background:#fff5f4}
+.im-table tr.im-novendor input[data-imf="vendor"]:placeholder-shown{border-style:dashed}   /* 업체를 아직 안 적은 칸만 점선 */
+.im-table td:nth-child(2){width:24%}
+.im-table td:nth-child(3){width:15%}
+.im-lab{width:30%;white-space:nowrap}
+.im-lab .labsw{margin-right:6px;vertical-align:middle}
+.im-lab input{width:calc(100% - 18px);font-family:var(--mono)}
+.im-ro,.im-clear{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ink-2)}
+.im-ro{font-family:var(--mono)}
+.im-clear{color:var(--ink-3)}
+.im-ro .labsw,.im-clear .labsw{margin:0}
+.im-tag{margin-left:6px;padding:1px 6px;border:1px dashed var(--line-2);border-radius:999px;font-family:inherit;font-size:10px;font-style:normal;font-weight:400;color:var(--ink-3)}
+.im-err{margin:0;padding:8px 10px;border-radius:8px;background:#fff3f2;font-size:12px;color:var(--ng)}
+.im-err[hidden],.im-none[hidden]{display:none}
+.im-none{margin:16px;text-align:center;font-size:12.5px;color:var(--ink-3)}
+.im-actions{display:flex;align-items:center;gap:8px}
+.im-actions .grow{flex:1}
+@media screen and (max-width:760px){.ink-master{width:100vw;max-width:none}.im-body{padding:14px 12px 12px}}
+@media print{.ink-master{display:none!important}}

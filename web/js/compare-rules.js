@@ -7,7 +7,7 @@
  * 되돌리기: #/compare 화면(compare-page.js)과 이 파일을 지우면 된다. 데이터는 읽기만 한다.
  */
 
-import { vehicleInfo, vehicleText } from "./report-rules.js";
+import { FIELD_LABEL, vehicleInfo, vehicleText } from "./report-rules.js";
 
 export const COMPARE_MAX = 4;
 
@@ -15,7 +15,7 @@ const t = (x) => (x == null ? "" : Array.isArray(x) ? x.join(", ") : String(x)).
 const n = (x) => { const v = Number(x); return Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : t(x); };
 
 /** 도수별 대표 배합: 기준(*) → 없으면 마지막 줄 */
-export function layerRecipe(mixes, layer, inkOrder) {
+export function layerRecipe(mixes, layer, inkOrder, name) {
   const rows = (mixes || []).filter((m) => m && t(m.layer) === layer);
   if (!rows.length) return "";
   const m = rows.find((x) => x.isReference) || rows[rows.length - 1];
@@ -23,14 +23,19 @@ export function layerRecipe(mixes, layer, inkOrder) {
   const ordered = inkOrder ? inkOrder(names) : names;
   const inks = ordered.map((k) => `${k} ${n(m.inks[k])}`).join(" · ");
   const add = [["thinner", "신나"], ["hardener", "경화"], ["matting", "소광"]]
-    .map(([k, l]) => (m[k + "G"] != null ? `${l} ${n(m[k + "G"])}g` : m[k + "Pct"] != null ? `${l} ${n(m[k + "Pct"])}%` : ""))
+    .map(([k, l]) => {
+      const amt = m[k + "G"] != null ? `${n(m[k + "G"])}g` : m[k + "Pct"] != null ? `${n(m[k + "Pct"])}%` : "";
+      const prod = t(m[k + "Product"]);                     // 신나 · 경화제 제품(잉크 마스터) — 있으면 양 뒤에
+      if (!amt && !prod) return "";
+      return [l, amt, prod && `(${name ? name(prod) : prod})`].filter(Boolean).join(" ");
+    })
     .filter(Boolean).join(" · ");
   return `${t(m.batch)}${m.isReference ? "*" : ""}: ${inks || "—"}${add ? " / " + add : ""}${rows.length > 1 ? ` (배치 ${rows.length})` : ""}`;
 }
 
 /**
  * @param items [{p, v}] — 열 순서
- * @param opt   {workOf(p,v), inkOrder(names), vName(v)}
+ * @param opt   {workOf(p,v), inkOrder(names), inkName(n): 신나 · 경화제 제품 표시 이름, vName(v)}
  * @returns [{key, label, group, values:[string], differ}]
  */
 export function compareRows(items, opt = {}) {
@@ -45,8 +50,10 @@ export function compareRows(items, opt = {}) {
   add("기본", "code", "패턴", (p) => [t((p.pattern || {}).code), t((p.pattern || {}).nameKo || (p.pattern || {}).name)].filter(Boolean).join(" · "));
   add("기본", "color", "컬러", (p, v) => (opt.vName ? opt.vName(v) : t(v.colorName || v.colorCode)));
   add("기본", "colorCode", "컬러코드", (p, v) => v.colorCode);
-  add("기본", "project", "제안차종", (p) => vehicleText(vehicleInfo(p)));
+  // 열은 컬러 하나 — 그 컬러 기준 차종(대표 + 패턴의 추가 + 이 컬러만의 추가). 시편 상세 · 쇼룸과 같은 조합
+  add("기본", "project", "제안차종", (p, v) => vehicleText(vehicleInfo(p, v)));
   add("기본", "client", "고객", (p) => p.client);
+  add("기본", "developer", FIELD_LABEL.developer, (p) => (p.pattern || {}).developer);
   add("기본", "status", "상태", (p, v) => v.status);
   add("기본", "date", "작업일", (p, v) => v.date);
   add("기본", "rev", "Rev", (p, v) => v.rev);
@@ -60,7 +67,7 @@ export function compareRows(items, opt = {}) {
     .sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b));
   layers.forEach((L) => {
     add("동판·배합", "plate." + L, `${L} 동판`, (p, v) => (v.layerPlates || {})[L]);
-    add("동판·배합", "mix." + L, `${L} 배합`, (p, v) => layerRecipe(v.mixes, L, opt.inkOrder));
+    add("동판·배합", "mix." + L, `${L} 배합`, (p, v) => layerRecipe(v.mixes, L, opt.inkOrder, opt.inkName));
   });
   add("기타", "note", "메모", (p, v) => v.note);
   return rows;

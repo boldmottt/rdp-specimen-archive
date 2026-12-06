@@ -1,5 +1,5 @@
 /* RDP 시편 아카이브 — 시편 상세 · 배합표 · 예상색 */
-import { $, $$, App, apiGet, apiPost, apiPut, byId, clearNewPhotos, clone, confirmDialog, dash, deriveId, esc, flushNewPhotos, fmtDate, html, imgUrl, inCart, layers, paintDots, raw, RESULT_LABEL, revOf, saveLS, toast, toggleCart, vName, varOf } from "./core.js";
+import { $, $$, App, adoptServerCopy, apiGet, apiPost, apiPut, byId, clearNewPhotos, clone, confirmDialog, dash, deriveId, esc, fmtDate, html, imgUrl, inCart, layers, markSaved, paintDots, raw, RESULT_LABEL, revOf, saveLS, toast, toggleCart, todayLocal, vName, varOf } from "./core.js";
 import { inlineSave, inlineSettled, startInline } from "./inline.js";
 import { focusMissingRequired, saveNewPattern } from "./catalog.js";
 import { showPlate } from "./plates.js";
@@ -10,7 +10,10 @@ import { startCropForDraft } from "./crop.js";
 import { parsePhotoName, describeParse } from "./photo-intake.js";
 import { openHistory } from "./history.js";
 import { batchCompare, deltaText } from "./mix-compare.js";
-import { vehiclesOf } from "./report-rules.js";
+import { devInfo, vehicleInfo } from "./report-rules.js";
+// 잉크 합(편집기와 같은 계산) · 복제할 때 배합 사본(결과·실측은 비움)
+import { copyMixTo, inkSum } from "./mix-rules.js";
+import { ADDITIVE_KINDS, INK_PRIORITY, sortInks } from "./ink-rules.js";
 import { loadMixCheck, loadWorklogs } from "./worklog-link.js";
 import { loadProposalHistory } from "./feedback.js";
 import { compareList, inCompare, toggleCompareItem } from "./compare-page.js";
@@ -43,15 +46,6 @@ function sampleVal(p, v, key) {
   return ((p.label || {})[key]) || "";
 }
 
-function layerPatLabel(v, layer, p) {
-  const custom = ((v && v.layerPatterns) || {})[layer];
-  if (custom && String(custom).trim()) return String(custom).trim();
-  const plate = layerPlate(v, layer);
-  const auto = plate ? platePatterns(plate).map((x) => x.label) : [];
-  if (auto.length) return auto.join(" · ");
-  return p ? p.pattern.code : "";
-}
-
 export function layerPlate(v, layer) {
   const lp = v.layerPlates || {};
   if (lp[layer]) return lp[layer];
@@ -80,17 +74,8 @@ export function setLayerPlate(v, layer, plate) {
   return kept;
 }
 
-export function syncLayerPlates(v) {
-  // 표시용으로만 도수 대표 동판을 기억한다. 배합 행의 plate는 절대 추측해서 채우지 않는다.
-  const layers = Array.from(new Set((v.mixes || []).map((m) => m.layer).filter(Boolean)));
-  v.layerPlates = v.layerPlates || {};
-  layers.forEach((l) => {
-    if (!v.layerPlates[l]) {
-      const used = Array.from(new Set((v.mixes || []).filter((m) => m.layer === l && m.plate).map((m) => m.plate)));
-      if (used.length === 1) v.layerPlates[l] = used[0];
-    }
-  });
-}
+// 표시용으로만 도수 대표 동판을 기억한다(배합 행의 plate는 추측해서 채우지 않는다) — 규칙은 mix-rules.js
+export { syncLayerPlates } from "./mix-rules.js";
 
 export function labToCss(lab) {
   if (!lab || lab.L == null || lab.a == null || lab.b == null) return "";
@@ -130,12 +115,34 @@ export function inkInfo(name) {
   return canonical ? catalog.inks.find((i) => i.name === canonical) : null;
 }
 
-export function inkLabel(name) {
+/* 잉크 마스터(컬러연구소 라이브러리) — 업체 · 종류. 신나 · 경화제는 늘 투명이고 잉크 열로 넣지 않는다 */
+export const inkVendor = (n) => (inkInfo(n) && inkInfo(n).vendor) || "";
+/** 짧은 이름(약칭) — 잉크 · 신나 · 경화제. 마스터에 없으면 받은 이름 그대로 */
+export const inkShort = (n) => (inkInfo(n) && inkInfo(n).short_name) || n;
+export const isAdditiveInk = (n) => ADDITIVE_KINDS.includes((inkInfo(n) || {}).kind);
+/** 색값이 없는 항목인가 — 투명 잉크 · 신나 · 경화제 */
+export const isClearInk = (n) => { const i = inkInfo(n); return !!(i && (i.clear || ADDITIVE_KINDS.includes(i.kind))); };
+
+/**
+ * 잉크 이름 + 마스터 색(SCI 은폐 도막). 투명(투명 잉크 · 신나 · 경화제)은 체크무늬 — 색값이 없다.
+ * opt.missing: 색을 모르는 잉크(측정 없음 · 미등록)에 빈 동그라미를 그린다 — 잉크 태그 · 잉크 마스터에서만
+ */
+export function inkLabel(name, opt = {}) {
   const info = inkInfo(name);
   const label = info ? info.short_name : name;
   const sw = info && info.swatches.sci;
-  const title = info ? `${info.name} · ${sw ? "SCI 은폐 도막 측정색 (화면 근사)" + (sw.in_gamut ? "" : " · 화면 색역 밖") : info.clear ? "투명 잉크" : "SCI 측정 없음"} · DB ${info.db_ink || "연결 없음"}` : `${name} · 컬러연구소 미등록`;
-  return `<span class="ink-identity" title="${esc(title)}">${sw ? `<i class="labsw" style="background:${esc(sw.hex)}"></i>` : ""}${esc(label)}${info && name !== info.name && name !== label ? `<small> (${esc(name)})</small>` : ""}</span>`;
+  const clear = isClearInk(name);
+  const additive = !!(info && ADDITIVE_KINDS.includes(info.kind));
+  const n1 = (x) => Number(x).toFixed(1);
+  const color = sw ? `SCI L ${n1(sw.lab[0])} · a ${n1(sw.lab[1])} · b ${n1(sw.lab[2])} (은폐 도막 측정색, 화면은 근사${sw.in_gamut ? "" : " · 화면 색역 밖"})`
+    : clear ? `${additive ? info.kind : "투명 잉크"} — 색값 없음` : "LAB 측정 없음";
+  const title = info
+    ? [info.name, info.vendor ? `업체 ${info.vendor}` : "업체 미지정", color,
+      additive ? `양은 배합의 ${info.kind === "신나" ? "신나" : "경화"} 칸에` : `DB ${info.db_ink || "연결 없음"}`].join(" · ")
+    : `${name} · 컬러연구소 미등록 (업체 · 색 없음)`;
+  const dot = sw ? `<i class="labsw" style="background:${esc(sw.hex)}"></i>`
+    : clear ? '<i class="labsw clear"></i>' : opt.missing ? '<i class="labsw none"></i>' : "";
+  return `<span class="ink-identity" title="${esc(title)}">${dot}${esc(label)}${info && name !== info.name && name !== label ? `<small> (${esc(name)})</small>` : ""}</span>`;
 }
 
 // 배합표를 바꾸지 않고 한 행의 조건부 예상색을 계산한다.
@@ -205,30 +212,28 @@ export function bindRecipePreviews(root, mixes) {
   });
 }
 
-/* 잉크 이름은 정식 코드(800MT)로 통일한다. 표시 순서는 rdp.db 7색 칼럼 순서를 따른다. */
-const INK_PRIORITY = ["800MT", "700BK", "100WH", "200YE-L", "300RD", "800CL", "200YE-D"];
+/* 잉크 이름은 정식 코드(800MT)로 통일한다. 표시 순서는 rdp.db 7색 칼럼 순서 → 이름순이 기본이고,
+   배합 탭 [순서 바꾸기]로 정한 순서(App.prop.inkOrder — 서버 화면 상태에도 저장)가 있으면 그것을 따른다.
+   잉크 마스터에 업체가 있으면 같은 업체끼리 붙인다(업체를 안 정한 잉크는 맨 끝).
+   잉크 태그 · 배합표 열 · 상세 배합표 · 배치 비교 · 비교 화면이 모두 이 함수를 쓴다(규칙은 ink-rules.js). */
+export const inkCanon = (n) => inkInfo(n)?.name || n;   // 옛 약칭(MT)이 섞여 있어도 정식명으로 줄 세운다
 
 export function inkOrder(list) {
-  const canon = (n) => inkInfo(n)?.name || n;   // 옛 약칭(MT)이 섞여 있어도 정식명으로 줄 세운다
-  return list.slice().sort((a, b) => {
-    const ca = canon(a), cb = canon(b);
-    const ia = INK_PRIORITY.indexOf(ca), ib = INK_PRIORITY.indexOf(cb);
-    if (ia >= 0 && ib >= 0) return ia - ib;
-    if (ia >= 0) return -1;
-    if (ib >= 0) return 1;
-    return ca.localeCompare(cb);
-  });
+  return sortInks(list, { canon: inkCanon, custom: App.prop.inkOrder, group: inkVendor });
 }
 
-const DEFAULT_INKS = ["800MT", "700BK", "100WH", "200YE-L", "300RD", "800CL", "200YE-D"];
+// rdp.db 7색은 쓴 적이 없어도 늘 태그로 보인다
+const DEFAULT_INKS = INK_PRIORITY;
 
-export function inkPool() {
+/** 잉크 태그 후보 — 신나 · 경화제(마스터 종류)는 빼고(양은 신나 · 경화 칸에), keep 에 든 것(이 컬러의 열)은 남긴다 */
+export function inkPool(keep = []) {
   const set = new Set(DEFAULT_INKS.concat(App.prop.inkTags || []));
   App.patterns.forEach((p) => (p.variations || []).forEach((v) => (v.mixes || []).forEach((m) => {
     Object.keys(m.inks || {}).forEach((k) => set.add(k));
   })));
   ((App.inkCatalog && App.inkCatalog.inks) || []).forEach((i) => set.add(i.name));
-  return inkOrder(Array.from(new Set(Array.from(set).map((n) => inkInfo(n)?.name || n))));
+  const stay = new Set((keep || []).map(inkCanon));
+  return inkOrder(Array.from(new Set(Array.from(set).map(inkCanon))).filter((n) => stay.has(n) || !isAdditiveInk(n)));
 }
 
 export function addInkTag(tag) {
@@ -245,15 +250,24 @@ export function mixTable(mixes) {
   const hasMatting = mixes.some((m) => m.mattingPct != null || m.mattingG != null);
   const hasLab = mixes.some((m) => m.labSce || m.labSci);
   const amount = (g, pct) => (g != null ? `${g}g` : pct != null ? `${pct}%` : "—");
-  const head = html`<tr><th>배합</th>${used.map((c) => html`<th>${raw(inkLabel(c))}</th>`)}${hasMatting ? raw("<th>소광</th>") : ""}<th>신나</th><th>경화</th>${hasLab ? raw("<th>LAB</th>") : ""}<th>잉크합</th><th>예상색</th><th>결과</th><th>비고</th></tr>`;
+  // 신나 · 경화제 제품(잉크 마스터) — 양 아래 작게. 마스터에서 지운 이름은 그대로 보인다
+  const prod = (x) => {
+    const p = String(x ?? "").trim();
+    if (!p) return "";
+    const i = inkInfo(p);
+    return html`<small class="mprod" title="${i ? `${i.name} · ${i.vendor ? `업체 ${i.vendor}` : "업체 미지정"}` : `${p} · 잉크 마스터에 없는 이름`}">${(i && i.short_name) || p}</small>`;
+  };
+  const head = html`<tr><th>배치</th>${used.map((c) => html`<th>${raw(inkLabel(c))}</th>`)}${hasMatting ? raw("<th>소광</th>") : ""}<th>신나</th><th>경화</th>${hasLab ? raw("<th>LAB</th>") : ""}<th>잉크 합</th><th>예상색</th><th>결과</th><th>변경 메모</th></tr>`;
+  // 배치 만든 날(편집기 [+ 다음 배치]가 적는다) — 이름 밑에 작게 월.일
+  const md = (d) => { const x = /^\d{4}-(\d{2})-(\d{2})/.exec(String(d || "")); return x ? `${x[1]}.${x[2]}` : ""; };
   const body = mixes.map((m, mi) => html`<tr>
-      <td>${m.batch}${m.isReference ? " *" : ""}</td>
+      <td${m.date ? raw(` title="만든 날 ${esc(fmtDate(m.date))}"`) : ""}>${m.batch}${m.isReference ? " *" : ""}${md(m.date) ? html`<small class="bdate">${md(m.date)}</small>` : ""}</td>
       ${used.map((c) => html`<td>${m.inks && m.inks[c] != null ? m.inks[c] : "—"}</td>`)}
       ${hasMatting ? html`<td>${amount(m.mattingG, m.mattingPct)}</td>` : ""}
-      <td>${amount(m.thinnerG, m.thinnerPct)}</td>
-      <td>${amount(m.hardenerG, m.hardenerPct)}</td>
+      <td>${amount(m.thinnerG, m.thinnerPct)}${prod(m.thinnerProduct)}</td>
+      <td>${amount(m.hardenerG, m.hardenerPct)}${prod(m.hardenerProduct)}</td>
       ${hasLab ? html`<td>${m.labSce || m.labSci ? html`<span class="lab-line"><i class="labsw" style="background:${labToCss(m.labSce || m.labSci)}"></i>${labText(m.labSce || m.labSci)}</span>` : "—"}</td>` : ""}
-      <td>${pigmentTotal(m)}</td>
+      <td>${inkSum(m) || "—"}</td>
       <td><button type="button" class="mini-btn" data-recipe-preview="${mi}">예상색</button></td>
       <td class="res res-${m.result || ""}">${RESULT_LABEL[m.result] || "—"}</td>
       <td class="note">${m.change || m.note || ""}</td></tr>`);
@@ -261,7 +275,7 @@ export function mixTable(mixes) {
 }
 /* 같은 도수 배치끼리 나란히 — 바로 앞 배치보다 늘었으면 +, 줄었으면 − (규칙은 mix-compare.js) */
 function openBatchCompare(title, rows) {
-  const r = batchCompare(rows, inkOrder);
+  const r = batchCompare(rows, inkOrder, inkShort);
   const cell = (c, unit) => c.v == null
     ? `<td class="${c.changed ? "bc-chg" : ""}">${c.changed ? "없앰" : "—"}</td>`
     : `<td class="${c.changed ? "bc-chg" : ""}">${esc(c.v)}${unit === "%" ? "%" : ""}${c.d ? `<small class="${c.d > 0 ? "up" : "down"}">${esc(deltaText(c.d))}</small>` : ""}</td>`;
@@ -282,10 +296,25 @@ function openBatchCompare(title, rows) {
   dlg.showModal();
 }
 
-export function pigmentTotal(m) {
-  const keys = Object.keys(m.inks || {});
-  const t = keys.reduce((a, k) => a + (Number(m.inks[k]) || 0), 0);
-  return t ? Math.round(t * 10) / 10 : "—";
+/** 상세 「패턴 정보」 — 편집기 「기본」의 칸과 같은 이름 · 같은 자리(data-f 로 바로 고친다) */
+function patternInfoHTML(p, v) {
+  const pat = p.pattern || {};
+  const chips = (arr) => ((arr || []).length ? `<span class="chipline">${arr.map((x) => `<span class="mini">${esc(x)}</span>`).join("")}</span>` : "—");
+  const di = devInfo(p);
+  const ym = di.year ? `${di.year}.${String(di.month).padStart(2, "0")}` : "";
+  // 개발 시점: 패턴 코드에서 읽히면 그 값(고칠 것 없음), 아니면 개발 시점 칸(pattern.devDate)
+  const dev = di.source === "code"
+    ? `<dd data-tip="패턴 코드에서 읽었습니다">${esc(ym)}</dd>`
+    : `<dd data-f="pattern.devDate" data-tip="패턴 코드 규칙에 안 맞을 때만 적습니다 — 예: 2025-02${di.source === "date" ? " (비우면 가장 이른 작업일 기준)" : ""}">${pat.devDate ? esc(pat.devDate) : di.source === "date" ? `<span class="is-empty">${esc(ym)} (작업일 기준)</span>` : "—"}</dd>`;
+  return `<dl class="kv kv-side">
+      <dt>차종명</dt><dd data-f="projectName" data-tip="대표 제안차종의 이름">${esc(dash(p.projectName))}</dd>
+      <dt>추가 제안차종</dt><dd data-f="pattern.vehicles" data-tip="대표 말고도 제안한 차종 — 쉼표로 여러 개">${chips(pat.vehicles)}</dd>
+      <dt>이 컬러만</dt><dd data-f="v.vehicles" data-tip="이 컬러만 따로 제안한 차종 — 쉼표로 여러 개">${chips(v && v.vehicles)}</dd>
+      <dt>한글명</dt><dd data-f="pattern.nameKo">${esc(dash(pat.nameKo))}</dd>
+      <dt>태그</dt><dd data-f="pattern.tags" data-tip="쉼표로 여러 개 — 목차 왼쪽 태그로 거를 수 있습니다">${chips(pat.tags)}</dd>
+      <dt>개발 담당자</dt><dd data-f="pattern.developer" data-tip="이 패턴을 맡은 사람 — 개발 실적 보고서에 쓰입니다 (실제 인쇄한 사람은 「작업 정보」의 작업자)">${esc(dash(pat.developer))}</dd>
+      <dt>개발 시점</dt>${dev}
+    </dl>`;
 }
 
 export function renderDetail(pid, vid, override) {
@@ -375,6 +404,7 @@ export function renderDetail(pid, vid, override) {
           <section class="sec sec-plate"><h3>동판</h3>
             <div class="plate-edit" data-f="work.plate">${(p.work.plate || []).length ? `<span class="chipline">${p.work.plate.map((x) => `<span class="mini">${esc(x)}</span>`).join("")}</span>` : '<span class="is-empty">동판</span>'}</div>
           </section>
+          <section class="sec sec-tight sec-pat"><h3>패턴 정보</h3>${patternInfoHTML(p, v)}</section>
           <div class="d-note" data-f="v.note">${esc(v.note || "메모 추가")}</div>
         </div>
 
@@ -387,7 +417,7 @@ export function renderDetail(pid, vid, override) {
               const req = isNew && k === "project";
               const shown = sampleVal(p, v, k);
               // 제안차종은 여러 개일 수 있다. 라벨에 인쇄되는 칸은 대표 1개라, 나머지는 「외 N」으로 알린다
-              const extra = k === "project" ? vehiclesOf(p).filter((x) => x !== shown) : [];
+              const extra = k === "project" ? vehicleInfo(p, v).all.filter((x) => x !== shown) : [];
               const more = extra.length ? ` <span class="mini" title="추가 제안차종: ${esc(extra.join(", "))}">외 ${extra.length}</span>` : "";
               const hint = k === "project" ? ' data-tip="라벨에 인쇄되는 대표 제안차종 — 차종이 여러 개면 편집기의 「추가 제안차종」에 적습니다"' : (own ? ' data-tip="이 샘플 전용 값 — 비우면 공통값을 씁니다"' : "");
               return `<dt>${t}${req ? ' <b class="req">*</b>' : ""}<small>${en}</small>${own ? ' <span class="lab-own" title="이 샘플 전용">샘플</span>' : ""}</dt><dd data-f="${f}"${hint}>${req && !shown ? '<span class="is-empty req-empty">필수 — 클릭해 입력</span>' : esc(dash(shown)) + more}</dd>`;
@@ -409,9 +439,8 @@ export function renderDetail(pid, vid, override) {
           </section>
           <section class="sec"><h3>작업 정보</h3>
             <dl class="kv">
-              <dt>작업일자</dt><dd data-f="v.date" data-tip="이 샘플의 작업일 — 라벨 Date(Rev)·편집기 작업일과 같은 값">${esc(v && v.date ? fmtDate(v.date) : "—")}</dd>
-              <dt>개발 담당자</dt><dd data-f="pattern.developer" data-tip="이 패턴을 맡은 사람 — 개발 실적 보고서에 쓰입니다 (실제 인쇄한 사람은 아래 「작업자」)">${esc(dash((p.pattern || {}).developer))}</dd>
-              ${[["작업 장소", "place"], ["작업자", "worker"], ["설비", "machine"]].map(([label, key]) => {
+              <dt>작업일</dt><dd data-f="v.date" data-tip="이 샘플의 작업일 — 라벨 Date(Rev)·편집기 작업일과 같은 값">${esc(v && v.date ? fmtDate(v.date) : "—")}</dd>
+              ${[["작업 장소", "place"], ["작업자", "worker"], ["설비", "machine"], ["생산 수량", "volume"]].map(([label, key]) => {
                 // 컬러가 덮어쓴 값이면 「컬러」 배지 + 공통값을 title 로. 클릭하면 그 자리(컬러 값)를 고친다.
                 const src = workSource(p, v, key);
                 const val = workOf(p, v)[key];
@@ -499,41 +528,60 @@ export function renderDetail(pid, vid, override) {
     };
 
     // 이미 있는 시편이면 그 시편에 사진만 붙인다 (새 시편을 또 만들지 않는다)
-    const attachToExisting = async (pidTarget, file) => {
+    //   파일명에서 읽은 컬러코드·컬러명과 같은 컬러가 있으면 그 컬러에, 없으면 첫 컬러에 붙인다.
+    //   사본에 붙여 저장하고, 저장이 되면 서버의 새 버전(rev)을 받아 화면 사본을 바꾼다
+    //   (예전에는 화면 사본을 직접 고치고 새 버전을 받지 않아, 바로 그 시편을 고치면 '먼저 저장됨' 충돌이 났다)
+    const attachToExisting = async (pidTarget, file, parsed) => {
       const target = byId(pidTarget);
       if (!target) return false;
-      const tv = (target.variations || [])[0];
+      const vs = target.variations || [];
+      const up = (x) => String(x == null ? "" : x).trim().toUpperCase();
+      const byCode = parsed && parsed.colorCode ? vs.findIndex((x) => up(x.colorCode) === up(parsed.colorCode)) : -1;
+      const byName = parsed && parsed.colorName ? vs.findIndex((x) => String(x.colorName || "").trim() === parsed.colorName) : -1;
+      const vi = byCode >= 0 ? byCode : byName >= 0 ? byName : 0;
+      const tv = vs[vi];
       if (!tv) return false;
       const ok = await confirmDialog({
         title: "이미 있는 시편입니다",
-        body: `${target.pattern.code} — 이 시편에 사진을 추가할까요?\n(취소하면 새 시편으로 등록합니다)`,
-        ok: "이 시편에 추가",
+        body: `${target.pattern.code} · ${vName(tv)} — 이 컬러에 사진을 추가할까요?\n(취소하면 새 시편으로 등록합니다)`,
+        ok: "이 컬러에 추가",
       });
       if (!ok) return false;
+      const draft = clone(target);
+      delete draft._file; delete draft._mtime;
       const nextSlot = ((tv.images || []).length) + 1;   // 기존 사진은 그대로 두고 뒤에 붙인다
-      startCropForDraft(target, 0, file, { slot: nextSlot }, async () => {
+      startCropForDraft(draft, vi, file, { slot: nextSlot }, async () => {
           savelsSafe();
+          const payload = {};
+          Object.keys(draft).forEach((k) => { if (!k.startsWith("_")) payload[k] = draft[k]; });
           try {
-            await apiPut(`/api/patterns/${encodeURIComponent(target.id)}`, target, revOf(target));
-          } catch (e) { toast("저장 실패: " + e.message); return; }
-          toast("사진을 추가했습니다");
+            const r = await apiPut(`/api/patterns/${encodeURIComponent(target.id)}`, payload, revOf(target));
+            const saved = markSaved(draft, r);
+            saved._mtime = Date.now();
+            const i = App.patterns.findIndex((x) => x.id === target.id);
+            if (i >= 0) App.patterns[i] = saved;
+          } catch (e) {
+            if (e.status === 409) { adoptServerCopy(e); toast("다른 곳에서 먼저 저장되어 최신 내용으로 바꿨어요 — 사진을 다시 넣어 주세요", 3500); }
+            else toast("저장 실패: " + e.message);
+            return;
+          }
+          toast(`사진을 추가했습니다 — ${vName(tv)}`);
           location.hash = `#/p/${encodeURIComponent(target.id)}/${encodeURIComponent(tv.id)}`;
       });
       return true;
     };
     const savelsSafe = () => { try { saveLS(); } catch (e) {} };
 
+    // 자르기 창은 한 번에 한 장이다 — 예전에는 여러 장을 한꺼번에 끌어 놓으면 창이 마지막 장으로 바뀌어
+    // 앞의 사진이 조용히 사라졌다 → 첫 장만 열고, 나머지는 다시 넣으라고 알린다
     const intake = async (files) => {
       const list = Array.from(files || []);
       if (!list.length) return;
-      for (const f of list) {
-        const parsed = parsePhotoName(f.name, App.patterns);
-        if (parsed.matchId) {
-          const went = await attachToExisting(parsed.matchId, f);
-          if (went) continue;             // 기존 시편에 붙였으면 다음 파일로
-        }
-        stagePhoto(f, parsed);
-      }
+      const f = list[0];
+      if (list.length > 1) toast(`사진은 한 장씩 넣어요 — 첫 장(${f.name})만 열었어요. 나머지는 자르기를 마친 뒤 다시 넣어 주세요`, 4500);
+      const parsed = parsePhotoName(f.name, App.patterns);
+      if (parsed.matchId && await attachToExisting(parsed.matchId, f, parsed)) return;   // 기존 시편에 붙였으면 끝
+      stagePhoto(f, parsed);
     };
 
     const pickImg = () => $("#newimgfile")?.click();
@@ -578,13 +626,20 @@ export function renderDetail(pid, vid, override) {
     if (dupeBtn) dupeBtn.onclick = () => {
       const src = clone(byId(pid) || p);
       delete src._file; delete src._mtime; delete src._sel;
-      delete src.id; delete src.renamedFrom;
+      delete src.id; delete src.renamedFrom; delete src.createdAt; delete src.updatedAt; delete src.rev;
+      src.history = [];                                                // 작업일지 기록은 원본 시편의 것
       src.pattern = Object.assign({}, src.pattern, { code: "" });     // 코드는 새로 (같으면 저장이 막힌다)
-      (src.variations || []).forEach((vv) => { vv.images = []; delete vv.rating; });  // 사진은 원본 폴더 것이라 복사하지 않는다
+      const today = todayLocal();
+      (src.variations || []).forEach((vv) => {
+        vv.images = [];                                                // 사진은 원본 폴더 것이라 복사하지 않는다
+        delete vv.rating; delete vv.flag; delete vv.rev;               // 별점·깃발·Rev 는 원본을 평가한 것
+        vv.status = ""; vv.date = today;
+        vv.mixes = (vv.mixes || []).map((m) => copyMixTo(m, [], today));   // 배합은 출발점으로 — 결과·실측 LAB·기준은 비움
+      });
       clearNewPhotos();
       App.newDraft = src;
       location.hash = "#/new";
-      toast("복제됨 — 패턴 코드를 새로 넣고 저장하세요 (사진은 다시 추가)");
+      toast("복제됨 — 패턴 코드를 새로 넣고 저장하세요 (사진·별점·상태·배합 결과는 비웠어요)", 3500);
     };
     const cmpBtn = $("#cmpbtn");
     if (cmpBtn) cmpBtn.onclick = () => { toggleCompareItem(p.id, v.id); renderDetail(p.id, v.id); };

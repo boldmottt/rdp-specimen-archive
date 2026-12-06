@@ -86,6 +86,33 @@ def _check_meas(m, what):
     return out
 
 
+INK_KINDS = {"": "", "잉크": "", **{k: k for k in model.ADDITIVE_KINDS}}
+VENDOR_MAX = 40
+
+
+def _ink_kind(i):
+    """잉크 마스터의 종류 — '' (잉크) · 신나 · 경화제. 신나 · 경화제는 늘 투명으로 저장한다."""
+    raw = i.get("kind")
+    k = raw.strip() if isinstance(raw, str) else ("" if raw is None else None)
+    if k not in INK_KINDS:
+        who = str(i.get("name") or "").strip() or "이름 없는 항목"
+        raise model.ModelError(f"{who}: 종류는 잉크 / {' / '.join(model.ADDITIVE_KINDS)} 중 하나")
+    return INK_KINDS[k]
+
+
+def _ink_vendor(i, name):
+    """업체(잉크 회사) — 앞뒤 · 겹친 공백은 하나로. 아카이브 배합 탭이 잉크 태그를 이 이름으로 묶는다."""
+    raw = i.get("vendor")
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise model.ModelError(f"{name}: 업체는 글자로 적어 주세요")
+    v = " ".join(raw.split())
+    if len(v) > VENDOR_MAX or any(ord(c) < 32 or ord(c) == 127 for c in v):
+        raise model.ModelError(f"{name}: 업체는 {VENDOR_MAX}자까지 적어 주세요")
+    return v
+
+
 def validate(doc):
     """저장 전에 형식을 검사하고 정리한 문서를 돌려준다."""
     if not isinstance(doc, dict):
@@ -96,19 +123,25 @@ def validate(doc):
     for key in ("settings", "fits"):
         if doc.get(key) is not None and not isinstance(doc[key], dict):
             raise model.ModelError(f"{key}는 객체여야 합니다")
-    model.InkRegistry(doc.get("inks") or [])  # 이름·약칭·별칭·DB 연결의 전역 충돌 검사
+    raw_inks = doc.get("inks") or []
+    # 이름·약칭·별칭·DB 연결의 전역 충돌 검사. 신나 · 경화제는 DB 잉크 칸과 잇지 않으므로(그 양은 배합의
+    # 신나 · 경화 칸으로 간다) 연결을 비운 채로 검사한다
+    model.InkRegistry([dict(i, db_ink="") if isinstance(i, dict) and _ink_kind(i) else i for i in raw_inks])
     inks, names = [], set()
-    for i in doc.get("inks") or []:
+    for i in raw_inks:
         name = str((i or {}).get("name") or "").strip()
         if not name:
             raise model.ModelError("이름 없는 잉크가 있습니다")
         if name in names:
             raise model.ModelError(f"잉크 이름 중복: {name}")
         names.add(name)
-        ink = {"name": name, "clear": bool(i.get("clear")), "note": str(i.get("note") or ""), "lot": str(i.get("lot") or "").strip()}
+        kind = _ink_kind(i)
+        ink = {"name": name, "vendor": _ink_vendor(i, name), "kind": kind,
+               "clear": bool(i.get("clear")) or kind in model.ADDITIVE_KINDS,   # 신나 · 경화제는 늘 투명 — 색값을 받지 않는다
+               "note": str(i.get("note") or ""), "lot": str(i.get("lot") or "").strip()}
         ink["short_name"] = str(i.get("short_name") or "").strip()
         ink["aliases"] = list(dict.fromkeys(a.strip() for a in (i.get("aliases") or []) if a.strip()))
-        ink["db_ink"] = i.get("db_ink", name if name in model.DB_INK_CODES else "")
+        ink["db_ink"] = "" if kind else i.get("db_ink", name if name in model.DB_INK_CODES else "")
         cal = i.get("cal") or {}
         if not isinstance(cal, dict):
             raise model.ModelError(f"{name}: 측정값(cal) 형식 오류")
@@ -449,7 +482,8 @@ def ink_catalog(doc):
     registry = model.InkRegistry(doc.get("inks") or [])
     rows = []
     for name, ink in registry.inks.items():
-        solid = (ink.get("cal") or {}).get("solid")
+        clear = model.is_clear(ink)
+        solid = None if clear else (ink.get("cal") or {}).get("solid")   # 투명 잉크 · 신나 · 경화제는 색값이 없다
         swatches = {}
         for mode in model.MODES:
             swatch = _swatch(solid, mode)
@@ -458,7 +492,8 @@ def ink_catalog(doc):
             swatches[mode] = swatch
         rows.append({"name": name, "short_name": ink.get("short_name") or name,
                      "aliases": ink.get("aliases") or [], "db_ink": registry.db_code(name),
-                     "clear": bool(ink.get("clear")), "swatches": swatches})
+                     "clear": clear, "vendor": str(ink.get("vendor") or ""), "kind": str(ink.get("kind") or ""),
+                     "swatches": swatches})
     subs = [{"ref": _sub_ref(doc, s), "modes": [m for m in model.MODES if model.has(s, m, "xyz")]}
             for s in doc.get("substrates") or []]
     cards = (doc.get("settings") or {}).get("cards") or {}
@@ -836,7 +871,8 @@ def validation_report(doc, lib, mode):
 def validation_plan(lib, mode, substrate, plate, inks=None, ink_total=20.0, tone=100):
     """검증 세트: 이 바탕·동판으로 찍어 잴 배합 15~20개 — 단독 · 투명 희석 · 2색 · 흰색 섞기 · 3색.
     잰 값을 '검증용' 전사 시료로 넣으면 실측 검증 보고서가 진짜 오차를 알려 준다."""
-    names = [n for n in (inks or lib.inks) if n in lib.inks and n != model.MATTING]
+    names = [n for n in (inks or lib.inks) if n in lib.inks and n != model.MATTING
+             and lib.inks[n].get("kind") not in model.ADDITIVE_KINDS]
     clear = [n for n in names if lib.inks[n].get("clear")]
     space = lib.basis
     colored = [n for n in names if not lib.inks[n].get("clear") and (lib.ink_ready(n, mode, space) or lib.ink_ready(n, mode, "spec"))]

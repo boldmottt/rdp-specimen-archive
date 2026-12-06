@@ -75,11 +75,13 @@ export async function loadMixCheck(p, v) {
   let r;
   try { r = await apiGet(`/api/mix-check/${encodeURIComponent(p.id)}`); } catch (e) { return; }
   const now = $("#mixchk");
-  if (!now || now.dataset.pid !== p.id || now.dataset.vid !== v.id || !r.available || !r.checked) return;
+  // 이 컬러에서 대조한 배치 수(서버 checkedBy) — 시편 전체 수(checked)를 쓰면 배합이 없는 컬러에도 '일치'가 나왔다
+  const n = r.checkedBy ? Number(r.checkedBy[v.id] || 0) : Number(r.checked || 0);
+  if (!now || now.dataset.pid !== p.id || now.dataset.vid !== v.id || !r.available || !n) return;
   const mine = (r.mismatches || []).filter((x) => x.vid === v.id);
   if (!mine.length) {
     now.className = "mixchk ok";
-    now.textContent = `작업일지와 대조 — 같은 배치 ${r.checked}건 값이 일치합니다`;
+    now.textContent = `작업일지와 대조 — 이 컬러의 같은 배치 ${n}건 값이 일치합니다`;
     now.hidden = false;
     return;
   }

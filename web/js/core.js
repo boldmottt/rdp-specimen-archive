@@ -19,7 +19,6 @@ export const dash = (v) => (v == null || v === "" || v === "-" ? "—" : v);
 export const fmtDate = (d) => (d ? String(d).replace(/-/g, ".") : "—");
 export const todayLocal = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()); };
 export const clone = (o) => JSON.parse(JSON.stringify(o));
-const uid = (p) => p + Math.random().toString(36).slice(2, 6);
 
 export const RESULT_LABEL = { ok: "합격", warn: "조정", ng: "NG", plan: "예정", "": "—" };
 
@@ -279,6 +278,33 @@ export function invalidateColors(pid, vid) {
   // 여기서 지우면 시편을 하나 저장할 때마다 '색 가까운 순'이 조용히 풀린다.
 }
 
+/**
+ * 시편 ID 가 바뀌었을 때(대표 제안차종·패턴 코드를 고쳐 파일 이름이 바뀜) 옛 ID 를 들고 있는 곳을 모두 새 ID 로.
+ *   제안 바구니 · 제안 코멘트(pid::vid) · 나란히 비교 목록 · 편집 선택 · 기준색
+ * 예전에는 바구니·코멘트만 옮겨, 비교 목록과 기준색이 없는 시편을 가리켰다.
+ */
+export function remapPid(prevId, newId) {
+  if (!prevId || !newId || prevId === newId) return;
+  (App.cart || []).forEach((c) => { if (c.pid === prevId) c.pid = newId; });
+  const cm = (App.prop && App.prop.comments) || {};
+  Object.keys(cm).forEach((k) => {
+    const i = k.indexOf("::");
+    if (i < 0 || k.slice(0, i) !== prevId) return;
+    cm[newId + k.slice(i)] = cm[k];
+    delete cm[k];
+  });
+  if (App.sel && App.sel.has(prevId)) { App.sel.delete(prevId); App.sel.add(newId); }
+  if (App.refColor && App.refColor.pid === prevId) App.refColor = { ...App.refColor, pid: newId };
+  try {
+    const list = JSON.parse(localStorage.getItem("rdp2-compare"));   // compare-page.js 의 목록
+    if (Array.isArray(list) && list.some((x) => x && x.pid === prevId)) {
+      localStorage.setItem("rdp2-compare", JSON.stringify(list.map((x) => (x && x.pid === prevId ? { ...x, pid: newId } : x))));
+    }
+  } catch (e) { /* 저장소를 못 쓰면 비교 목록만 그대로 */ }
+  invalidateColors();
+  saveLS();
+}
+
 export async function apiUpload(pid, vid, slot, blob, crop) {
   const q = crop ? `?slot=${slot}&x=${crop.x}&y=${crop.y}&w=${crop.w}&h=${crop.h}` : `?slot=${slot}`;
   const r = await fetch(`/api/image/${encodeURIComponent(pid)}/${encodeURIComponent(vid)}${q}`, {
@@ -336,7 +362,13 @@ export function normalizeDoc(p) {
   });
   return p;
 }
-export const markSaved = (doc, r) => { if (r.savedAt) doc.updatedAt = r.savedAt; if (r.rev) doc.rev = r.rev; return normalizeDoc(doc); };
+// 서버가 정한 값(저장 시각 · rev · 만든 날)을 화면 사본에 — 만든 날은 새 시편이면 서버가 찍는다(목차 '이번 달 추가')
+export const markSaved = (doc, r) => {
+  if (r.savedAt) doc.updatedAt = r.savedAt;
+  if (r.rev) doc.rev = r.rev;
+  if (r.createdAt) doc.createdAt = r.createdAt;
+  return normalizeDoc(doc);
+};
 /**
  * 저장이 409(다른 곳에서 먼저 저장)로 막혔을 때 서버가 함께 보낸 최신본으로 화면 사본을 바꾼다.
  * 안 바꾸면 화면이 옛 버전을 들고 있어 새로고침 전까지 같은 시편 저장이 계속 409 가 났다.
@@ -359,7 +391,6 @@ export const imgUrl = (pid, name) => `/img/${encodeURIComponent(pid)}/${encodeUR
 export const thumbUrl = (pid, name, w) => `/api/thumb/${encodeURIComponent(pid)}/${encodeURIComponent(name)}?w=${w}`;
 export const vName = (v) => (v && (v.colorName || v.colorCode)) || "기본";
 export const vImg = (pid, v) => (v && v.images && v.images.length ? imgUrl(pid, v.images[0]) : "");
-const mixCount = (p, v) => (v && v.mixes ? v.mixes.length : 0);
 export const layers = (v) => Array.from(new Set((v && v.mixes ? v.mixes : []).map((m) => m.layer).filter(Boolean)))
   .sort((a, b) => { const na = parseInt(String(a), 10) || 0, nb = parseInt(String(b), 10) || 0; return na - nb; });
 export const inCart = (pid, vid) => App.cart.some((c) => c.pid === pid && c.vid === vid);

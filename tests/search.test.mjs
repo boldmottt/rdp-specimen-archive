@@ -354,3 +354,10 @@ test("이름이 붙은 컬러도 코드로 찾으면 그 컬러가 걸린다 (�
   assert.deepEqual(matchVars(p, parseQuery("F3024")), ["v03"]);
   assert.deepEqual(matchVars(p, parseQuery("color:F3024")), ["v03"]);
 });
+
+test("일반 검색어로 대표 제안차종도 찾는다 — 추가 제안차종만 찾아지던 불일치", () => {
+  const p = { id: "X", project: "HX5", projectName: "", client: "", pattern: { code: "G50223F1", vehicles: ["NQ5"] }, work: {}, label: {},
+    variations: [{ id: "v01", colorName: "블랙" }] };
+  assert.deepEqual(matchVars(p, parseQuery("hx5")), ["v01"]);
+  assert.deepEqual(matchVars(p, parseQuery("nq5")), ["v01"]);
+});

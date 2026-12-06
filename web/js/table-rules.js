@@ -5,6 +5,8 @@
  * 작업 정보(장소·작업자)는 컬러가 따로 적은 값이 있으면 그 컬러 값을, 없으면 공통값을 고친다(work.js 규칙).
  * tests/table.test.mjs 가 검사한다.
  */
+import { splitList } from "./doc-rules.js";
+import { platesOf } from "./work.js";
 
 const t = (x) => (x == null ? "" : Array.isArray(x) ? x.join(", ") : String(x)).trim();
 
@@ -26,7 +28,8 @@ export const COLUMNS = [
   { key: "client", label: "고객", get: (p) => p.client, edit: "p.client" },
   { key: "worker", label: "작업자", get: (p, v) => (own(v, "worker") ? v.work.worker : (p.work || {}).worker), edit: "work.worker" },
   { key: "place", label: "작업 장소", get: (p, v) => (own(v, "place") ? v.work.place : (p.work || {}).place), edit: "work.place" },
-  { key: "plates", label: "동판", get: (p, v) => Object.entries(v.layerPlates || {}).map(([k, x]) => `${k}=${x}`).join(" ") || t((p.work || {}).plate) },
+  // 동판 — 도수별 동판이 있으면 그것, 없으면 공통 동판 목록(work.js 의 platesOf — CSV 내보내기 · 쇼룸과 같은 규칙)
+  { key: "plates", label: "동판", get: (p, v) => { const x = platesOf(p, v); return x.byLayer.map(([l, pl]) => `${l}=${pl}`).join(" ") || x.common.join(", "); } },
   { key: "photos", label: "사진", get: (p, v) => String((v.images || []).length), sort: (p, v) => (v.images || []).length },
   { key: "mixes", label: "배합", get: (p, v) => String((v.mixes || []).length), sort: (p, v) => (v.mixes || []).length },
   { key: "tags", label: "태그", get: (p) => t((p.pattern || {}).tags), edit: "tags" },
@@ -51,6 +54,7 @@ export function isShared(c, p, v) {
 export function suggestValues(patterns, key, limit = 40) {
   const c = COL[key];
   if (!c || !c.edit || c.edit === "tags" || c.type === "date") return [];
+  if (key === "status") return statusChoices(patterns).slice(0, limit);
   const m = new Map();
   (patterns || []).forEach((p) => (p.variations || []).forEach((v) => {
     const x = t(c.get(p, v));
@@ -94,7 +98,7 @@ export function applyCell(doc, vid, key, value) {
   const v = (doc.variations || []).find((x) => x.id === vid);
   if (!v) throw new Error("컬러를 찾지 못했습니다");
   if (c.edit === "tags") {
-    const next = val ? val.split(/\s*,\s*/).filter(Boolean) : [];
+    const next = splitList(val);
     const cur = (doc.pattern || {}).tags || [];
     if (next.join("\u0001") === cur.join("\u0001")) return false;
     doc.pattern.tags = next;
@@ -102,7 +106,13 @@ export function applyCell(doc, vid, key, value) {
   }
   if (c.edit.startsWith("work.")) {
     const k = c.edit.slice(5);
-    if (own(v, k)) { if (t(v.work[k]) === val) return false; v.work[k] = val; return true; }
+    if (own(v, k)) {
+      if (t(v.work[k]) === val) return false;
+      // 비우거나 공통값과 같아지면 컬러 덮어쓰기를 지운다(공통값을 따른다 — 의미 없는 덮어쓰기가 남지 않게)
+      if (val === "" || val === t((doc.work || {})[k])) { delete v.work[k]; if (!Object.keys(v.work).length) delete v.work; }
+      else v.work[k] = val;
+      return true;
+    }
     doc.work = doc.work || {};
     if (t(doc.work[k]) === val) return false;
     doc.work[k] = val;
@@ -120,6 +130,19 @@ export function applyCell(doc, vid, key, value) {
 
 /** 상태 칸의 기본 순서 — 여기 없는 값은 가나다순으로 뒤에 붙는다 */
 export const STATUS_ORDER = ["의뢰", "작업중", "샘플", "가승인", "승인", "보류", "반려"];
+
+/**
+ * 상태 입력 도우미(datalist) — 기본 순서(STATUS_ORDER)가 먼저, 그다음 아카이브에서 쓰는 다른 값(많이 쓴 순).
+ * 편집기 · 시편 화면 · 표 보기가 같은 목록을 쓴다(승인 집계는 '승인'·'가승인' 글자 그대로 센다 — 오타를 줄이려고).
+ */
+export function statusChoices(patterns) {
+  const m = new Map();
+  (patterns || []).forEach((p) => (p.variations || []).forEach((v) => {
+    const x = t(v.status);
+    if (x && !STATUS_ORDER.includes(x)) m.set(x, (m.get(x) || 0) + 1);
+  }));
+  return STATUS_ORDER.concat([...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko")).map(([x]) => x));
+}
 
 /** 묶을 수 있는 기준. get(p, v) → 묶음 이름('' 은 '없음' 묶음) */
 export const GROUPS = [

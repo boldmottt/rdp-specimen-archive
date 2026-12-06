@@ -75,6 +75,9 @@ test("sortPatterns — 키 순, 같은 키는 원래 순서, 컬러 순서 유�
   const r = sortPatterns(cart(), (pid) => codes[pid]);
   assert.equal(key(r), "B/b1,B/b2,C/c1,A/a1,A/a2");
   assert.equal(r.filter((x) => x.pid === "A").map((x) => x.vid).join(","), "a1,a2", "컬러 순서 그대로");
+  // 숫자는 숫자로 — W2 가 W10 앞(표 보기·목차 코드순과 같은 규칙)
+  const r2 = sortPatterns(cart(), (pid) => ({ A: "W10", B: "W2", C: "W1" })[pid]);
+  assert.equal(r2.map((x) => x.pid).filter((x, i, a) => a.indexOf(x) === i).join(","), "C,B,A");
 });
 
 test("어떤 조작 뒤에도 항목 집합은 그대로", () => {

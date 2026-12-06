@@ -11,15 +11,17 @@ import { showPlate } from "./plates.js";
 
 let state = { q: "", onlyUsed: false };
 
-const vHref = (pid) => {
+/** 그 동판을 쓰는 컬러로 연다(공통 동판만 쓰면 첫 컬러) */
+const vHref = (pid, vid) => {
   const p = App.patterns.find((x) => x.id === pid);
-  const v = p && p.variations && p.variations[0];
+  const vs = (p && p.variations) || [];
+  const v = vs.find((x) => x.id === vid) || vs[0];
   return `#/p/${encodeURIComponent(pid)}${v ? "/" + encodeURIComponent(v.id) : ""}`;
 };
 
 function rowHTML(r) {
   const db = r.db;
-  const arch = r.archive.map((a) => `<a class="pl-pat" href="${vHref(a.pid)}">${esc(a.project)} ${esc(a.code)}${a.layers.length ? `<small>${esc(a.layers.join("·"))}</small>` : ""}</a>`).join("");
+  const arch = r.archive.map((a) => `<a class="pl-pat" href="${vHref(a.pid, a.vid)}">${esc(a.project)} ${esc(a.code)}${a.layers.length ? `<small>${esc(a.layers.join("·"))}</small>` : ""}</a>`).join("");
   const dbPats = db && db.usedBy && db.usedBy.length ? db.usedBy.map((u) => `${u.project} ${u.code}${u.layer ? " " + u.layer : ""}`).join(", ") : "";
   const wl = r.worklog ? `${fmtDate(r.worklog.last)}<small>${r.worklog.days}일 작업</small>` : "—";
   return `<tr>

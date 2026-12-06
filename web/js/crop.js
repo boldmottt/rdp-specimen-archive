@@ -135,7 +135,26 @@ function renderPreview(rect, maxW = 1200) {
   return new Promise((resolve) => cv.toBlob((bl) => resolve(bl ? URL.createObjectURL(bl) : ""), "image/jpeg", 0.9));
 }
 
+/**
+ * 자르기 뒤에 할 일(새 시편에 담기 · 있는 시편에 붙여 저장)을 비운다.
+ * 취소 · Esc · 읽기 실패로 끝난 뒤에도 남아 있으면, 다음에 편집기에서 넣은 사진이 이전 화면의 뒷일을 불러
+ * 새 시편 대기 목록으로 가거나 다른 시편을 저장했다 — 그래서 끝나는 길마다 비운다.
+ */
+function resetAfter() { C.onDone = null; C.onCropped = null; C.stage = false; }
+
+/** 자르기 창 닫기 (취소 버튼 · Esc) */
+export function closeCrop() {
+  $("#crop-modal").classList.remove("on");
+  resetAfter();
+}
+
+/** 편집기 서랍에서 사진 넣기 — 뒷일 없이, 올린 뒤 서랍만 다시 그린다 */
 export function startCrop(file, opt) {
+  resetAfter();
+  openCrop(file, opt);
+}
+
+function openCrop(file, opt) {
   C.file = file; C.slot = (opt && opt.slot) || 1;
   C.z = 1; C.cx = 0.5; C.cy = 0.5; C.rot = 0; C.base = null;
   const rotNum = document.querySelector("#crop-rot-num");
@@ -155,6 +174,7 @@ export function startCrop(file, opt) {
       toast("HEIC 미리보기 불가 — 가운데 기준으로 잘라 저장합니다");
       uploadCenter();
     } else {
+      resetAfter();
       toast("이미지를 읽을 수 없습니다");
     }
   };
@@ -171,12 +191,14 @@ function uploadBytes() {
 }
 
 async function commitUpload(res) {
+  const cb = C.onDone;
+  resetAfter();
   if (!E.draft || !E.draft.variations[E.vIdx]) return;
   const v = E.draft.variations[E.vIdx];
   v.images = v.images || [];
   v.images[C.slot - 1] = res.file;
   v.images = v.images.filter(Boolean);
-  if (C.onDone) { const cb = C.onDone; C.onDone = null; cb(); } else renderDrawer();
+  if (cb) cb(); else renderDrawer();
   toast(res.lowRes ? "저장됨 · 해상도가 낮습니다 (" + res.sourceWidth + "px)" : "이미지 저장됨");
 }
 
@@ -191,17 +213,25 @@ export function startCropForDraft(draft, vidx, file, opt, onDone) {
   C.onDone = onDone || (opt && opt.onDone) || null;   // 5번째 인자든 opt.onDone 이든 받는다
   C.stage = !!(opt && opt.stage);
   C.onCropped = (opt && opt.onCropped) || null;
-  startCrop(file, opt);
+  openCrop(file, opt);
 }
 
 async function uploadCenter() {
-  if (!E.draft) return;
+  if (C.stage) {
+    // 새 시편: 미리보기를 못 그려도 지금 올리지 않고 담아 둔다 — 저장할 때 rect 없이 올리면 서버가 가운데를 자른다
+    // (예전에는 저장 전인데 바로 올리려다 '코드를 먼저 입력하세요'로 실패하거나, 담긴 사진 목록에 안 보였다)
+    const cb = C.onCropped;
+    resetAfter();
+    if (cb) cb(C.file, null, "");
+    return;
+  }
+  if (!E.draft) { resetAfter(); return; }
   try {
     const pid = uploadId();
     const vid = E.draft.variations[E.vIdx].id;
     const res = await apiUpload(pid, vid, C.slot, await uploadBytes(), null);
     await commitUpload(res);
-  } catch (e) { toast("업로드 실패: " + e.message); }
+  } catch (e) { resetAfter(); toast("업로드 실패: " + e.message); }
 }
 
 export function bindCrop() {
@@ -267,7 +297,7 @@ export function bindCrop() {
   window.addEventListener("resize", () => {
     if ($("#crop-modal").classList.contains("on")) paint();
   });
-  $("#crop-cancel").onclick = $("#crop-cancel2").onclick = () => $("#crop-modal").classList.remove("on");
+  $("#crop-cancel").onclick = $("#crop-cancel2").onclick = closeCrop;
   $("#crop-ok").onclick = async () => {
     const rect = cropRect();
     $("#crop-ok").disabled = true; $("#crop-ok").textContent = "업로드 중…";

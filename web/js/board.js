@@ -34,7 +34,7 @@ export async function renderBoard(proj) {
     return html`<div class="bd-cell">
         <div class="bd-sw" style="background:${hexOf(c)}"></div>
         <b>${v.colorCode || vName(v)}</b>
-        <span class="bd-name">${v.colorName || ""}</span>
+        ${v.colorCode && v.colorName ? html`<span class="bd-name">${v.colorName}</span>` : ""}
         <span class="bd-code">${p.pattern.code}</span>
         ${de}
       </div>`;
@@ -46,7 +46,7 @@ export async function renderBoard(proj) {
 
   $("#view").innerHTML = String(html`<div class="wrap board">
       <div class="bd-head">
-        <h1>${proj || "프로젝트"} 컬러 보드</h1>
+        <h1>${proj || "대표 제안차종"} 컬러 보드</h1>
         <span class="bd-sub">${pats.length}개 시편 · ${cells.length}개 컬러 · 사진에서 뽑은 대표색(참고용)</span>
         <span class="bd-tools noprint">
           ${App.refColor ? html`<span class="bd-ref">기준 <i style="background:${hexOf(App.refColor)}"></i>${App.refColor.hex}</span>` : ""}
@@ -54,7 +54,7 @@ export async function renderBoard(proj) {
         </span>
       </div>
       ${cells.length ? html`<div class="bd-grid">${cells}</div>`
-        : html`<p class="bd-empty">이 프로젝트에 컬러가 없습니다.</p>`}
+        : html`<p class="bd-empty">이 대표 제안차종에 컬러가 없습니다.</p>`}
     </div>`);
 
   const pr = $("#bd-print");
