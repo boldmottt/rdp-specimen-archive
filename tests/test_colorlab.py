@@ -76,6 +76,51 @@ class InkIdentityTests(unittest.TestCase):
             self.assertEqual(cat["inks"][0]["swatches"]["sce"]["lab"], [75, 2, 65])
             self.assertEqual(cat["inks"][0]["db_ink"], "YE-D")
 
+    def test_vendor_and_kind_in_master(self):
+        """업체 · 종류 — 신나 · 경화제는 늘 투명(색값 · DB 연결 없음). 아카이브 잉크 목록에 업체 · 종류가 실린다."""
+        doc = {"inks": [
+            {"name": "200YE-D", "vendor": "  데모잉크   A ", "cal": {"solid": {"sci": [80, 1, 70]}}},
+            {"name": "T-100", "vendor": "데모잉크 A", "kind": "신나", "db_ink": "CL", "cal": {"solid": {"sci": [50, 0, 0]}}},
+            {"name": "H-200", "kind": " 경화제 "},
+            {"name": "800CL", "clear": True, "kind": "잉크", "db_ink": "CL"},
+        ]}
+        a, t, h, c = api.validate(doc)["inks"]
+        self.assertEqual((a["vendor"], a["kind"], a["clear"]), ("데모잉크 A", "", False))   # 겹친 공백은 하나로
+        self.assertEqual((t["kind"], t["clear"], t["db_ink"]), ("신나", True, ""))
+        self.assertNotIn("cal", t)                                                       # 색값을 받지 않는다
+        self.assertEqual((h["kind"], h["clear"], h["vendor"]), ("경화제", True, ""))
+        self.assertEqual((c["kind"], c["clear"], c["db_ink"]), ("", True, "CL"))        # 신나의 DB 연결은 비워 충돌하지 않는다
+        cat = {r["name"]: r for r in api.ink_catalog(api.validate(doc))["inks"]}
+        self.assertEqual(cat["200YE-D"]["vendor"], "데모잉크 A")
+        self.assertEqual(cat["200YE-D"]["swatches"]["sci"]["lab"], [80, 1, 70])
+        self.assertEqual((cat["T-100"]["kind"], cat["T-100"]["clear"], cat["T-100"]["db_ink"]), ("신나", True, ""))
+        self.assertEqual(cat["T-100"]["swatches"], {"sci": None, "sce": None})
+        # 손으로 고친 파일(clear 없이 종류만)이라도 목록 · 색 계산 모두 투명
+        raw = {"inks": [{"name": "T-100", "kind": "신나", "cal": {"solid": {"sci": [50, 0, 0]}}}]}
+        self.assertEqual(api.ink_catalog(raw)["inks"][0]["swatches"]["sci"], None)
+        self.assertEqual(model.Library(raw).ink_params("T-100", "sci", "xyz")["source"], "clear")
+        for bad in ({"kind": "소광제"}, {"kind": 3}, {"vendor": ["A"]}, {"vendor": "가" * 41}, {"vendor": "A\x01B"}):
+            with self.subTest(bad=bad), self.assertRaises(model.ModelError):
+                api.validate({"inks": [dict({"name": "X"}, **bad)]})
+
+    def test_validation_plan_skips_additives(self):
+        """검증 세트의 '투명 희석'은 투명 잉크로만 — 앞에 등록된 신나를 고르지 않는다."""
+        doc = synth.library()
+        doc["inks"].insert(0, {"name": "T-100", "kind": "신나", "vendor": "데모잉크 A"})
+        plan = api.validation_plan(model.Library(api.validate(doc)), "sci", "C 1000", "DEMO_001")
+        used = {n for r in plan["rows"] for n in r["inks"]}
+        self.assertNotIn("T-100", used)
+        self.assertIn("CL", used)
+
+    def test_demo_library_vendors_and_additives(self):
+        """데모 라이브러리 — 지어낸 업체 둘 · 업체의 신나 · 경화제(투명). 합성 라이브러리(테스트용)는 그대로."""
+        rows = {r["name"]: r for r in api.ink_catalog(api.validate(synth.demo_library()))["inks"]}
+        self.assertEqual({r["vendor"] for r in rows.values()}, {"데모잉크 A", "데모잉크 B"})
+        self.assertEqual(sorted(n for n, r in rows.items() if r["kind"]), ["데모경화제 H-1", "데모신나 T-1"])
+        self.assertTrue(all(rows[n]["clear"] and rows[n]["swatches"]["sci"] is None for n in ("CL", "데모신나 T-1", "데모경화제 H-1")))
+        self.assertEqual(len(synth.library()["inks"]), 8)
+        self.assertNotIn("vendor", synth.library()["inks"][0])
+
     def test_preview_alias_equivalence_and_no_mutation(self):
         doc = synth.library()
         next(i for i in doc["inks"] if i["name"] == "YE").update(short_name="Y", aliases=["Yellow"])

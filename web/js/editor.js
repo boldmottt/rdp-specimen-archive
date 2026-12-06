@@ -4,7 +4,7 @@ import { normMonth } from "./csv-import.js";
 import { statusChoices } from "./table-rules.js";
 import { $, $$, App, RESULT_LABEL, apiDelete, apiGet, apiPost, apiPut, byId, clone, colorNameFor, confirmDialog, deriveId, esc, flushNewPhotos, imgUrl, markSaved, normalizeDoc, remapPid, revOf, saveLS, toast, todayLocal, vName } from "./core.js";
 import { renderCatalog } from "./catalog.js";
-import { addInkTag, bindRecipePreviews, inkCanon, inkInfo, inkLabel, inkOrder, inkPool, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate } from "./detail.js";
+import { addInkTag, bindRecipePreviews, inkCanon, inkInfo, inkLabel, inkOrder, inkPool, inkVendor, isAdditiveInk, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate } from "./detail.js";
 import { renderCart } from "./proposal.js";
 // 태그 자동완성 — 기존 태그를 골라 넣게 한다 (web/js/search.js)
 import { bindTagInput } from "./search.js";
@@ -16,7 +16,8 @@ import { startCrop } from "./crop.js";
 import { plateInfo } from "./plates.js";
 // 배합 입력 규칙(다음 배치 이름 · 숫자 읽기 · 중복 표시) — 화면 없이 검사한다(tests/mix-rules.test.mjs)
 import { addAmount, batchDiff, blankMix, copyMixTo, fmtG, fmtPct, inkShares, inkSum, layerNo, mixIssues, mixOrder, mixTotal, nextBatch, normLayer, parseAmount, parseLab, prevInLayer } from "./mix-rules.js";
-import { isDefaultInkOrder, moveInk } from "./ink-rules.js";
+import { ADDITIVE_KINDS, groupInks, isDefaultInkOrder, moveGroup, moveInkInGroup, sortAdditives } from "./ink-rules.js";
+import { openInkMaster } from "./ink-master.js";
 import { rerender } from "./main.js";
 
 /* ---------------- editor drawer ---------------- */
@@ -197,6 +198,39 @@ function noDbInks(v) {
   const used = new Set();
   (v.mixes || []).forEach((m) => Object.entries(m.inks || {}).forEach(([k, x]) => { if (Number(x) > 0) used.add(k); }));
   return inkOrder([...used].filter((k) => inkDbCode(k) === ""));
+}
+
+/* ---------- 잉크 태그 줄: 태그 · 업체 묶음 ---------- */
+const NO_VENDOR = "업체 미지정";
+function addTagHtml(t, inkCols) {
+  const on = inkCols.includes(t);
+  return `<button class="itag${on ? " on" : ""}" data-inkadd="${esc(t)}" title="${on ? "이 컬러에 사용 중 — 다시 누르면 열을 뺍니다" : "이 컬러에 열 추가 — 바로 그 칸에 적을 수 있어요"}">${inkLabel(t, { missing: true })}</button>`;
+}
+function sortTagHtml(t, inkCols, grouped) {
+  return `<button type="button" class="itag${inkCols.includes(t) ? " on" : ""}" data-inksort="${esc(t)}" aria-describedby="ink-sort-hint" title="끌어서 옮기기 · ←→ 키로 한 칸씩 · Home/End 맨 앞/맨 끝${grouped ? " (같은 업체 안에서)" : ""}">${inkLabel(t)}</button>`;
+}
+/** 업체 묶음 하나 — 이름을 누르면 통째로 접고 편다. 그 업체의 신나 · 경화제는 끝에 투명 표시로만(열로는 안 넣는다).
+ *  업체를 안 정한 신나 · 경화제는 업체 미지정 묶음에 */
+function inkGroupHtml(g, gi, inkCols) {
+  const shut = (App.prop.inkGroupsClosed || []).includes(g.key);
+  const name = g.key || NO_VENDOR;
+  const used = g.items.filter((t) => inkCols.includes(t)).length;
+  const adds = sortAdditives(((App.inkCatalog && App.inkCatalog.inks) || [])
+    .filter((i) => ADDITIVE_KINDS.includes(i.kind) && String(i.vendor || "").trim() === g.key));
+  return `<div class="ink-group${shut ? " shut" : ""}${g.key ? "" : " nov"}" data-group="${esc(g.key)}">
+    <button type="button" class="ig-head" data-igtog="${esc(g.key)}" aria-expanded="${shut ? "false" : "true"}" aria-controls="ig-${gi}" title="${shut ? "펼치기" : "접기"} — ${esc(name)} 잉크 ${g.items.length}개${used ? ` · 이 컬러에 쓰는 잉크 ${used}개` : ""}"><span class="ig-caret" aria-hidden="true">${shut ? "▸" : "▾"}</span><span class="ig-name">${esc(name)}</span><small class="ig-n">${g.items.length}${shut && used ? `<b> · 사용 ${used}</b>` : ""}</small></button>
+    <span class="ig-tags" id="ig-${gi}"${shut ? " hidden" : ""}>${g.items.map((t) => addTagHtml(t, inkCols)).join("")}${adds.length ? `<span class="ig-add" title="이 업체의 신나 · 경화제 — 색값 없음(투명). 양은 표의 신나 · 경화 칸에 적어요">${adds.map((a) => `<span><i class="labsw clear"></i>${esc(a.kind)} ${esc(a.short_name || a.name)}</span>`).join("")}</span>` : ""}${g.key ? "" : '<button type="button" class="mini-btn ig-fix" data-ink-master="missing" title="이 잉크들의 업체 · 종류 · 색을 정해요">업체 정하기</button>'}</span>
+  </div>`;
+}
+/** 순서 바꾸기 때의 업체 묶음 — 접지 않고, ‹ › 로 묶음 순서를 바꾼다(업체 미지정은 늘 맨 끝) */
+function sortGroupHtml(g, groups, inkCols) {
+  const named = groups.filter((x) => x.key);
+  const ni = named.indexOf(g);
+  const mv = (dir, ch, what) => `<button type="button" class="ig-mv" data-igmove="${esc(g.key)}" data-dir="${dir}"${(dir < 0 ? ni === 0 : ni === named.length - 1) ? " disabled" : ""} aria-label="${esc(g.key)} 묶음을 ${what}으로" title="업체 묶음을 ${what}으로">${ch}</button>`;
+  return `<div class="ink-group sorting-g" data-group="${esc(g.key)}">
+    <span class="ig-head ig-static"><span class="ig-name">${esc(g.key || NO_VENDOR)}</span>${g.key ? mv(-1, "‹", "앞") + mv(1, "›", "뒤") : ""}</span>
+    <span class="ig-tags">${g.items.map((t) => sortTagHtml(t, inkCols, true)).join("")}</span>
+  </div>`;
 }
 
 function fieldRow(label, key, opts) {
@@ -456,7 +490,10 @@ export function renderDrawer() {
     const order = mixOrder(v.mixes);
     const usedInk = Array.from(new Set((v.mixes || []).flatMap((m) => Object.keys(m.inks || {}))));
     const inkCols = inkOrder(Array.from(new Set([...usedInk, ...(v._inkCols || [])])));
-    const pool = inkPool();
+    const pool = inkPool(inkCols);
+    // 잉크 마스터에 업체가 하나라도 있으면 업체별로 묶어 보여 준다(묶음째 접기 · 펴기 — App.prop.inkGroupsClosed)
+    const groups = groupInks(pool, inkVendor);
+    const grouped = groups.some((g) => g.key);
     const showMatting = v._showMatting != null ? v._showMatting
       : (v.mixes || []).some((m) => m.mattingPct != null || m.mattingG != null);
     // 잉크 열이 아직 없으면 '잉크' 자리 한 칸(위 태그를 누르라는 안내)이 들어간다
@@ -559,22 +596,23 @@ export function renderDrawer() {
           </div>
         </div>
         ${E.push ? pushPanel(E.push) : ""}
-        ${E.inkSort ? `<div class="ink-tags sorting" role="group" aria-label="잉크 순서 바꾸기">
+        ${E.inkSort ? `<div class="ink-tags sorting${grouped ? " grouped" : ""}" role="group" aria-label="잉크 순서 바꾸기">
           <span class="it-head">잉크 순서</span>
-          ${pool.map((t) => `<button type="button" class="itag${inkCols.includes(t) ? " on" : ""}" data-inksort="${esc(t)}" aria-describedby="ink-sort-hint" title="끌어서 옮기기 · ←→ 키로 한 칸씩 · Home/End 맨 앞/맨 끝">${inkLabel(t)}</button>`).join("")}
-          <span class="it-hint" id="ink-sort-hint">끌어서 놓거나 ←→ 키로 옮겨요 · 표의 잉크 열도 이 순서를 따라요</span>
-          <button type="button" class="mini-btn" id="ink-sort-reset"${(App.prop.inkOrder || []).length ? "" : " disabled"} title="rdp.db 7색 칸 순서 → 나머지 이름순">기본 순서로</button>
+          ${grouped ? groups.map((g) => sortGroupHtml(g, groups, inkCols)).join("") : pool.map((t) => sortTagHtml(t, inkCols, false)).join("")}
+          <span class="it-hint" id="ink-sort-hint">${grouped ? "끌어서 놓거나 ←→ 키로 옮겨요(같은 업체 안에서) · ‹ › 업체 순서" : "끌어서 놓거나 ←→ 키로 옮겨요"} · 표의 잉크 열도 이 순서를 따라요</span>
+          <button type="button" class="mini-btn" id="ink-sort-reset"${(App.prop.inkOrder || []).length ? "" : " disabled"} title="${grouped ? "업체별로 묶은 채 " : ""}rdp.db 7색 칸 순서 → 나머지 이름순">기본 순서로</button>
           <button type="button" class="mini-btn it-done" id="ink-sort-done">완료</button>
-        </div>` : `<div class="ink-tags">
+        </div>` : `<div class="ink-tags${grouped ? " grouped" : ""}">
           <span class="it-head">잉크</span>
           <button class="itag${showMatting ? " on" : ""}" data-matttog="1" title="소광(매트) 열 켜기/끄기">소광</button>
           <span class="it-sep"></span>
-          ${pool.map((t) => `<button class="itag${inkCols.includes(t) ? " on" : ""}" data-inkadd="${esc(t)}" title="${inkCols.includes(t) ? "이 컬러에 사용 중 — 다시 누르면 열을 뺍니다" : "이 컬러에 열 추가 — 바로 그 칸에 적을 수 있어요"}">${inkLabel(t)}</button>`).join("")}
+          ${grouped ? groups.map((g, gi) => inkGroupHtml(g, gi, inkCols)).join("") : pool.map((t) => addTagHtml(t, inkCols)).join("")}
           <input id="ink-new" placeholder="+ 정식명 또는 별칭" maxlength="80" autocomplete="off" list="shared-ink-names" aria-label="잉크 이름으로 열 추가 (Enter)">
-          <datalist id="shared-ink-names">${((App.inkCatalog && App.inkCatalog.inks) || []).flatMap((i) => [...new Set([i.name, i.short_name, ...i.aliases])].map((n) => `<option value="${esc(n)}" label="${esc(i.name)}"></option>`)).join("")}</datalist>
+          <datalist id="shared-ink-names">${((App.inkCatalog && App.inkCatalog.inks) || []).filter((i) => !ADDITIVE_KINDS.includes(i.kind)).flatMap((i) => [...new Set([i.name, i.short_name, ...i.aliases])].map((n) => `<option value="${esc(n)}" label="${esc(i.name)}"></option>`)).join("")}</datalist>
           ${aliasInks.length ? `<button type="button" class="mini-btn" id="normalize-ink-names" title="별칭 ${esc(aliasInks.join(", "))} 을 정식명으로 바꾸고 같은 잉크의 중량을 합칩니다">별칭 정리·중량 합산</button>` : ""}
           ${App.inkCatalogError ? `<span class="it-err">${esc(App.inkCatalogError)}</span><button type="button" class="mini-btn" data-reload-inks>다시 불러오기</button>` : ""}
-          <button type="button" class="mini-btn" id="ink-sort" title="잉크 태그를 끌어서 원하는 순서로 — 표의 잉크 열 · 상세 배합표도 그 순서를 따릅니다">순서 바꾸기</button>
+          <span class="it-tools"><button type="button" class="mini-btn" id="ink-master" title="잉크마다 업체 · 종류(투명 잉크 · 신나 · 경화제) · 색(SCI LAB) — 업체를 정하면 잉크 태그가 업체별로 묶여요">잉크 마스터</button>
+          <button type="button" class="mini-btn" id="ink-sort" title="잉크 태그를 끌어서 원하는 순서로 — 표의 잉크 열 · 상세 배합표도 그 순서를 따릅니다">순서 바꾸기</button></span>
         </div>`}
         <div class="mix-issues" id="mix-issues" role="status"${issueMsg ? "" : " hidden"}>${esc(issueMsg)}</div>
         <div class="tbl-wrap" style="margin:8px -6px"><table class="mix-edit">${head}${rows}</table></div>
@@ -592,6 +630,8 @@ export function renderDrawer() {
             <li>잉크 태그를 누르면 열이 생기고 바로 그 칸에 적을 수 있습니다. 한 번 쓴 잉크는 다음 시편에서도 태그로 나옵니다.
               약칭·별칭은 <a href="/lab/#/library" target="_blank" rel="noopener">컬러연구소 공통 잉크 목록</a>에서 관리합니다. <button type="button" class="mini-btn" data-reload-inks>잉크 목록 새로고침</button></li>
             <li>잉크 태그 줄 끝의 <b>순서 바꾸기</b>로 태그를 끌어서(←→ 키도 됩니다) 원하는 순서로 놓을 수 있습니다. 표의 잉크 열 · 상세 배합표 · 비교 화면도 그 순서를 따르고, 정한 순서는 저장됩니다. <b>기본 순서로</b>는 rdp.db 7색 칸 순서 → 이름순.</li>
+            <li><b>잉크 마스터</b>에서 잉크마다 <b>업체</b> · 종류 · 색(SCI 은폐 도막 LAB)을 정합니다. 업체가 있으면 태그가 <b>업체별로 묶이고</b>, 업체 이름을 누르면 그 묶음을 통째로 접고 펼 수 있습니다(접힌 묶음의 '사용 n'은 이 컬러에 쓰는 잉크 수).
+              투명 잉크 · 신나 · 경화제는 색값이 없는 투명으로 다룹니다 — 신나 · 경화제의 양은 표의 신나 · 경화 칸에 적습니다. 색상칩: 체크무늬 = 투명, 빈 동그라미 = 아직 색(LAB)이 없는 잉크.</li>
             <li>색상칩은 SCI 은폐 도막 측정색이며 배합 예상색과 다릅니다. <b>DB✕</b> 잉크는 회사 DB 칸과 연결되지 않아, 그 잉크가 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다.</li>
             <li>배합은 도수 머리줄의 <b>동판 · 패턴 코드</b>에 속해서 DB에도 그 패턴 코드로 들어갑니다.</li>
           </ul>
@@ -1151,6 +1191,11 @@ export function renderDrawer() {
     if (inkNew) inkNew.onkeydown = (e) => {
       if (e.key !== "Enter" || e.isComposing) return;
       e.preventDefault();
+      if (isAdditiveInk(inkNew.value)) {
+        const k = inkInfo(inkNew.value).kind;
+        toast(`${inkNew.value.trim()} 은(는) ${k}예요 — 양은 표의 ${k === "신나" ? "신나" : "경화"} 칸에 적어요 (색 없음 · 투명)`, 2600);
+        return;
+      }
       const t = addInkTag(inkNew.value);
       if (!t) return;
       v._inkCols = v._inkCols || [];
@@ -1161,17 +1206,34 @@ export function renderDrawer() {
     // 잉크 태그 순서 바꾸기 — [순서 바꾸기] → 끌어서(마우스 · 터치) 또는 ←→ 키로 옮기고 [완료] · Esc.
     //   놓을 때마다 저장(App.prop.inkOrder — 이 브라우저와 서버 화면 상태)하고 표의 잉크 열도 그 순서로 다시 그린다.
     //   기본 순서와 같아지면 따로 저장하지 않는다(그래야 나중에 생긴 잉크도 기본 자리에 들어간다).
+    // 잉크 마스터 — 업체 · 종류 · 색. 저장하면 공통 잉크 목록을 새로 읽은 뒤 다시 그린다(묶음이 바로 보인다)
+    $$("#ink-master, [data-ink-master]").forEach((b) => (b.onclick = () => openInkMaster({
+      onlyMissing: b.dataset.inkMaster === "missing",
+      onSaved: () => { renderDrawer(); refocus("#ink-master"); },
+    })));
+    // 업체 묶음 접기 · 펴기 — 이 브라우저와 서버 화면 상태(App.prop.inkGroupsClosed)에 남는다
+    $$("[data-igtog]").forEach((b) => (b.onclick = () => {
+      const key = b.dataset.igtog;
+      const shut = new Set(App.prop.inkGroupsClosed || []);
+      if (shut.has(key)) shut.delete(key); else shut.add(key);
+      App.prop.inkGroupsClosed = [...shut];
+      saveLS();
+      renderDrawer();
+      refocus(`[data-igtog="${CSS.escape(key)}"]`);
+    }));
     const sortOpen = $("#ink-sort");
     if (sortOpen) sortOpen.onclick = () => { E.inkSort = true; renderDrawer(); refocus(".ink-tags.sorting [data-inksort]"); };
     const sortBar = $(".ink-tags.sorting");
     if (sortBar) {
       const names = () => $$("[data-inksort]", sortBar).map((el) => el.dataset.inksort);
-      const commit = (order, name) => {
-        App.prop.inkOrder = isDefaultInkOrder(order, { canon: inkCanon }) ? [] : order;
+      const tagSel = (name) => `.ink-tags.sorting [data-inksort="${CSS.escape(name)}"]`;
+      // focus: 다시 그린 뒤 초점을 둘 곳(선택자, 또는 선택자를 돌려주는 함수)
+      const commit = (order, focus) => {
+        App.prop.inkOrder = isDefaultInkOrder(order, { canon: inkCanon, group: inkVendor }) ? [] : order;
         E.inkOrderTouched = true;
         saveLS();
         renderDrawer();
-        refocus(`.ink-tags.sorting [data-inksort="${CSS.escape(name)}"]`);
+        refocus(typeof focus === "function" ? focus() : focus);
       };
       const closeSort = () => { E.inkSort = false; renderDrawer(); refocus("#ink-sort"); };
       $("#ink-sort-done").onclick = closeSort;
@@ -1182,7 +1244,7 @@ export function renderDrawer() {
         closeSort();
       });
       $("#ink-sort-reset").onclick = async () => {
-        if (!(await confirmDialog({ title: "잉크 순서를 기본으로 돌릴까요?", body: "rdp.db 7색 칸 순서 → 나머지 이름순으로 돌아갑니다.", ok: "기본 순서로" }))) return;
+        if (!(await confirmDialog({ title: "잉크 순서를 기본으로 돌릴까요?", body: "rdp.db 7색 칸 순서 → 나머지 이름순으로 돌아갑니다(업체별 묶음은 그대로).", ok: "기본 순서로" }))) return;
         App.prop.inkOrder = [];   // 지우지 않고 비운다 — 다른 PC 의 화면 상태에도 '기본'이 덮어써지게
         E.inkOrderTouched = true;
         saveLS();
@@ -1223,25 +1285,34 @@ export function renderDrawer() {
             sortBar.classList.remove("dragging");
             if (!moved || !el.isConnected) return;
             const order = names();
-            if (order.join("\n") !== start.from) commit(order, el.dataset.inksort);
-            else refocus(`.ink-tags.sorting [data-inksort="${CSS.escape(el.dataset.inksort)}"]`);
+            if (order.join("\n") !== start.from) commit(order, tagSel(el.dataset.inksort));
+            else refocus(tagSel(el.dataset.inksort));
           };
           document.addEventListener("pointermove", move);
           document.addEventListener("pointerup", end);
           document.addEventListener("pointercancel", end);
         };
-        // 키보드 — ←↑ 앞으로 한 칸 · →↓ 뒤로 한 칸 · Home/End 맨 앞/맨 끝
+        // 키보드 — ←↑ 앞으로 한 칸 · →↓ 뒤로 한 칸 · Home/End 맨 앞/맨 끝 (업체로 묶였으면 그 업체 안에서)
         el.onkeydown = (e) => {
           if (e.altKey || e.ctrlKey || e.metaKey) return;   // Alt+← (뒤로 가기) 같은 브라우저 단축키는 그대로
           const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
           if (!step && e.key !== "Home" && e.key !== "End") return;
           e.preventDefault();
-          const order = names(), name = el.dataset.inksort, i = order.indexOf(name);
-          const to = e.key === "Home" ? 0 : e.key === "End" ? order.length - 1 : i + step;
-          if (to < 0 || to >= order.length || to === i) return;
-          commit(moveInk(order, name, to), name);
+          const sib = $$("[data-inksort]", el.parentNode).map((x) => x.dataset.inksort);
+          const name = el.dataset.inksort, i = sib.indexOf(name);
+          const to = e.key === "Home" ? 0 : e.key === "End" ? sib.length - 1 : i + step;
+          if (to < 0 || to >= sib.length || to === i) return;
+          commit(moveInkInGroup(names(), name, to, inkVendor), tagSel(name));
         };
       });
+      // 업체 묶음 순서 — ‹ 앞으로 · › 뒤로 (업체 미지정은 늘 맨 끝)
+      $$("[data-igmove]", sortBar).forEach((b) => (b.onclick = () => {
+        const key = b.dataset.igmove, dir = Number(b.dataset.dir);
+        const keys = $$("[data-group]", sortBar).map((g) => g.dataset.group).filter(Boolean);
+        const sel = (d) => `.ink-tags.sorting [data-igmove="${CSS.escape(key)}"][data-dir="${d}"]`;
+        commit(moveGroup(names(), key, keys.indexOf(key) + dir, inkVendor),
+          () => ($(`${sel(dir)}:not([disabled])`) ? sel(dir) : sel(-dir)));
+      }));
     }
     $$("[data-delmix]").forEach((el) => (el.onclick = async () => {
       const di = Number(el.dataset.delmix);

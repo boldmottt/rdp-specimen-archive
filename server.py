@@ -163,7 +163,7 @@ def enter_demo_mode() -> str:
                           "worklogDir": os.path.join(HERE, "pccs", "sample-worklogs")})   # 익명 예시 일지
     CFG.update(CFG_OVERRIDES)
     from colorlab import synth   # 컬러연구소 합성 데모 라이브러리 (실측값 아님)
-    lab_api.save_library(DATA, BACKUP, synth.library(), "")
+    lab_api.save_library(DATA, BACKUP, synth.demo_library(), "")
     return tmp
 
 

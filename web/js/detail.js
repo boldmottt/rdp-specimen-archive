@@ -13,7 +13,7 @@ import { batchCompare, deltaText } from "./mix-compare.js";
 import { devInfo, vehicleInfo } from "./report-rules.js";
 // 잉크 합(편집기와 같은 계산) · 복제할 때 배합 사본(결과·실측은 비움)
 import { copyMixTo, inkSum } from "./mix-rules.js";
-import { INK_PRIORITY, sortInks } from "./ink-rules.js";
+import { ADDITIVE_KINDS, INK_PRIORITY, sortInks } from "./ink-rules.js";
 import { loadMixCheck, loadWorklogs } from "./worklog-link.js";
 import { loadProposalHistory } from "./feedback.js";
 import { compareList, inCompare, toggleCompareItem } from "./compare-page.js";
@@ -115,12 +115,32 @@ export function inkInfo(name) {
   return canonical ? catalog.inks.find((i) => i.name === canonical) : null;
 }
 
-export function inkLabel(name) {
+/* 잉크 마스터(컬러연구소 라이브러리) — 업체 · 종류. 신나 · 경화제는 늘 투명이고 잉크 열로 넣지 않는다 */
+export const inkVendor = (n) => (inkInfo(n) && inkInfo(n).vendor) || "";
+export const isAdditiveInk = (n) => ADDITIVE_KINDS.includes((inkInfo(n) || {}).kind);
+/** 색값이 없는 항목인가 — 투명 잉크 · 신나 · 경화제 */
+export const isClearInk = (n) => { const i = inkInfo(n); return !!(i && (i.clear || ADDITIVE_KINDS.includes(i.kind))); };
+
+/**
+ * 잉크 이름 + 마스터 색(SCI 은폐 도막). 투명(투명 잉크 · 신나 · 경화제)은 체크무늬 — 색값이 없다.
+ * opt.missing: 색을 모르는 잉크(측정 없음 · 미등록)에 빈 동그라미를 그린다 — 잉크 태그 · 잉크 마스터에서만
+ */
+export function inkLabel(name, opt = {}) {
   const info = inkInfo(name);
   const label = info ? info.short_name : name;
   const sw = info && info.swatches.sci;
-  const title = info ? `${info.name} · ${sw ? "SCI 은폐 도막 측정색 (화면 근사)" + (sw.in_gamut ? "" : " · 화면 색역 밖") : info.clear ? "투명 잉크" : "SCI 측정 없음"} · DB ${info.db_ink || "연결 없음"}` : `${name} · 컬러연구소 미등록`;
-  return `<span class="ink-identity" title="${esc(title)}">${sw ? `<i class="labsw" style="background:${esc(sw.hex)}"></i>` : ""}${esc(label)}${info && name !== info.name && name !== label ? `<small> (${esc(name)})</small>` : ""}</span>`;
+  const clear = isClearInk(name);
+  const additive = !!(info && ADDITIVE_KINDS.includes(info.kind));
+  const n1 = (x) => Number(x).toFixed(1);
+  const color = sw ? `SCI L ${n1(sw.lab[0])} · a ${n1(sw.lab[1])} · b ${n1(sw.lab[2])} (은폐 도막 측정색, 화면은 근사${sw.in_gamut ? "" : " · 화면 색역 밖"})`
+    : clear ? `${additive ? info.kind : "투명 잉크"} — 색값 없음` : "LAB 측정 없음";
+  const title = info
+    ? [info.name, info.vendor ? `업체 ${info.vendor}` : "업체 미지정", color,
+      additive ? `양은 배합의 ${info.kind === "신나" ? "신나" : "경화"} 칸에` : `DB ${info.db_ink || "연결 없음"}`].join(" · ")
+    : `${name} · 컬러연구소 미등록 (업체 · 색 없음)`;
+  const dot = sw ? `<i class="labsw" style="background:${esc(sw.hex)}"></i>`
+    : clear ? '<i class="labsw clear"></i>' : opt.missing ? '<i class="labsw none"></i>' : "";
+  return `<span class="ink-identity" title="${esc(title)}">${dot}${esc(label)}${info && name !== info.name && name !== label ? `<small> (${esc(name)})</small>` : ""}</span>`;
 }
 
 // 배합표를 바꾸지 않고 한 행의 조건부 예상색을 계산한다.
@@ -192,23 +212,26 @@ export function bindRecipePreviews(root, mixes) {
 
 /* 잉크 이름은 정식 코드(800MT)로 통일한다. 표시 순서는 rdp.db 7색 칼럼 순서 → 이름순이 기본이고,
    배합 탭 [순서 바꾸기]로 정한 순서(App.prop.inkOrder — 서버 화면 상태에도 저장)가 있으면 그것을 따른다.
+   잉크 마스터에 업체가 있으면 같은 업체끼리 붙인다(업체를 안 정한 잉크는 맨 끝).
    잉크 태그 · 배합표 열 · 상세 배합표 · 배치 비교 · 비교 화면이 모두 이 함수를 쓴다(규칙은 ink-rules.js). */
 export const inkCanon = (n) => inkInfo(n)?.name || n;   // 옛 약칭(MT)이 섞여 있어도 정식명으로 줄 세운다
 
 export function inkOrder(list) {
-  return sortInks(list, { canon: inkCanon, custom: App.prop.inkOrder });
+  return sortInks(list, { canon: inkCanon, custom: App.prop.inkOrder, group: inkVendor });
 }
 
 // rdp.db 7색은 쓴 적이 없어도 늘 태그로 보인다
 const DEFAULT_INKS = INK_PRIORITY;
 
-export function inkPool() {
+/** 잉크 태그 후보 — 신나 · 경화제(마스터 종류)는 빼고(양은 신나 · 경화 칸에), keep 에 든 것(이 컬러의 열)은 남긴다 */
+export function inkPool(keep = []) {
   const set = new Set(DEFAULT_INKS.concat(App.prop.inkTags || []));
   App.patterns.forEach((p) => (p.variations || []).forEach((v) => (v.mixes || []).forEach((m) => {
     Object.keys(m.inks || {}).forEach((k) => set.add(k));
   })));
   ((App.inkCatalog && App.inkCatalog.inks) || []).forEach((i) => set.add(i.name));
-  return inkOrder(Array.from(new Set(Array.from(set).map(inkCanon))));
+  const stay = new Set((keep || []).map(inkCanon));
+  return inkOrder(Array.from(new Set(Array.from(set).map(inkCanon))).filter((n) => stay.has(n) || !isAdditiveInk(n)));
 }
 
 export function addInkTag(tag) {

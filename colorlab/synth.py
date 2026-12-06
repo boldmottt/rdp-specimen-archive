@@ -29,6 +29,12 @@ SUBSTRATES = [
 
 
 BASIS = "xyz"
+# 데모 화면용 업체(잉크 회사) — 지어낸 이름. 아카이브 배합 탭이 잉크 태그를 이 이름으로 묶는다
+DEMO_VENDORS = {"WH": "데모잉크 A", "BK": "데모잉크 A", "YE": "데모잉크 A", "RD": "데모잉크 A", "MT": "데모잉크 A",
+                "CL": "데모잉크 A", "BL": "데모잉크 B", "Y2": "데모잉크 B"}
+# 업체별 신나 · 경화제 — 마스터에 등록해도 늘 투명(색값 없음)
+DEMO_ADDITIVES = [{"name": "데모신나 T-1", "vendor": "데모잉크 A", "kind": "신나", "note": "합성 — 지어낸 제품"},
+                  {"name": "데모경화제 H-1", "vendor": "데모잉크 A", "kind": "경화제", "note": "합성 — 지어낸 제품"}]
 
 
 def _rgb(lab):
@@ -192,6 +198,16 @@ def library(cal_thick=1.0):
             "transfers": transfers() + profile_transfers(),
             "settings": {"yn": 1.0, "cards": {"white": {m: _lab_mode(WHITE_CARD, m) for m in ("sci", "sce")},
                                               "black": {m: _lab_mode(BLACK_CARD, m) for m in ("sci", "sce")}}}}
+
+
+def demo_library():
+    """데모 모드 라이브러리 — 합성 라이브러리 + 지어낸 업체 이름 · 업체별 신나 · 경화제 (잉크 마스터 화면을 보여 주려고)."""
+    doc = library()
+    for ink in doc["inks"]:
+        if ink["name"] in DEMO_VENDORS:
+            ink["vendor"] = DEMO_VENDORS[ink["name"]]
+    doc["inks"] += [dict(x) for x in DEMO_ADDITIVES]
+    return doc
 
 
 def _lab_mode(sci_lab, mode):

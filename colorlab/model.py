@@ -21,6 +21,15 @@ MODES = ("sci", "sce")
 MATTING = "소광제"
 CARDS = {"흰 카드": "white", "검정 카드": "black"}   # 바탕으로 고를 수 있는 기본 카드값
 DEFAULT_CAL = {"hardener_pct": 20.0, "thinner_pct": 30.0}
+# 잉크 마스터의 '종류' — 비우면 잉크. 신나 · 경화제도 업체 제품으로 등록할 수 있고, 늘 투명(색값 없음)으로 다룬다.
+# (막 계산에서 투명 성분은 '전체 무게로 나누는' 희석으로만 작용한다 — 증발하는 신나도 투명 잉크와 같은 결과)
+ADDITIVE_KINDS = ("신나", "경화제")
+
+
+def is_clear(ink):
+    """색이 없는 항목인가 — 투명 잉크 또는 신나 · 경화제."""
+    ink = ink or {}
+    return bool(ink.get("clear")) or ink.get("kind") in ADDITIVE_KINDS
 
 
 class ModelError(ValueError):
@@ -280,7 +289,7 @@ class Library:
         if ink is None:
             raise ModelError(f"라이브러리에 없는 잉크: {name}")
         n = n_channels(space)
-        if ink.get("clear"):
+        if is_clear(ink):
             out = {"k": [0.0] * n, "s": [0.0] * n, "residual": 0.0, "source": "clear", "used": []}
             self._cal[key] = out
             return out
