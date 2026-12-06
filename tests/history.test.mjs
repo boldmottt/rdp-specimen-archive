@@ -85,6 +85,15 @@ test("도수별 동판은 무엇이 바뀌었는지 보이고, 키 순서만 다
   assert.deepEqual(docChanges(a, b), ["[브라운] 도수별 동판: 1도=P1 · 2도=— → 1도=P1 · 2도=P2"]);
 });
 
+test("신나 · 경화제 제품만 바꿔도 배합 변경", () => {
+  const a = base(), b = base();
+  b.variations[0].mixes[0].thinnerProduct = "가신나 T-1";
+  assert.deepEqual(docChanges(a, b), ["[브라운] 배합 1도 B1 (26_001) — 신나 제품 변경"]);
+  const c = base();
+  c.variations[0].mixes[0].hardenerProduct = "가경화제 H-1";
+  assert.deepEqual(docChanges(a, c), ["[브라운] 배합 1도 B1 (26_001) — 경화제 제품 변경"]);
+});
+
 test("배합 실측 LAB · 만든 날만 바꿔도 '내용 변화 없음'이 아니다", () => {
   const a = base(), b = base();
   b.variations[0].mixes[0].labSci = { L: 50, a: 1, b: -2 };

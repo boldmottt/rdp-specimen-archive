@@ -26,11 +26,25 @@ function row(key, label, values, unit) {
 }
 
 /**
+ * 글자 행(신나 · 경화제 제품) — 바로 앞 배치와 둘 다 적혀 있고 다를 때만 바뀐 것(안 적은 것은 모름이지 없앤 것이 아니다).
+ * 값 비교는 저장된 이름으로, 칸에는 표시 이름(name)을 보인다
+ */
+function textRow(key, label, raw, name) {
+  const cells = raw.map((x, i) => ({
+    v: x == null ? null : name ? name(x) : x, d: null,
+    changed: i > 0 && x != null && raw[i - 1] != null && x !== raw[i - 1],
+  }));
+  return { key, label, unit: "", cells, changedAny: cells.some((c) => c.changed) };
+}
+
+/**
  * @param mixes  같은 도수의 배합들(화면 표와 같은 순서)
  * @param order  잉크 이름 배열을 화면 순서로 정렬하는 함수(detail.js 의 inkOrder) — 없으면 이름순
+ * @param name   제품 이름 → 표시 이름(약칭). 없으면 그대로
  * @returns {batches:[{batch, plate, date, result, isReference, change}], rows:[{key,label,unit,cells,changedAny}]}
+ *   신나 · 경화제 제품 행(key thinnerProduct · hardenerProduct)은 unit 이 "" 이고 칸 값이 글자다
  */
-export function batchCompare(mixes, order) {
+export function batchCompare(mixes, order, name) {
   const ms = (mixes || []).filter((m) => m && typeof m === "object");
   const inkNames = Array.from(new Set(ms.flatMap((m) => Object.keys(m.inks || {}))));
   const inks = order ? order(inkNames) : inkNames.sort();
@@ -44,6 +58,9 @@ export function batchCompare(mixes, order) {
       const vals = ms.map((m) => num(m[k + suf]));
       if (vals.some((x) => x != null)) rows.push(row(k + suf, `${label} ${unit}`, vals, unit));
     });
+    if (k === "matting") return;
+    const prods = ms.map((m) => String(m[k + "Product"] ?? "").trim() || null);
+    if (prods.some((x) => x != null)) rows.push(textRow(k + "Product", `${label} 제품`, prods, name));
   });
   const batches = ms.map((m) => ({
     batch: String(m.batch || "—"), plate: String(m.plate || ""), date: String(m.date || ""),

@@ -1471,6 +1471,15 @@ body:has(.cartbar.show){padding-bottom:84px}
 .kv.kv-side{grid-template-columns:96px 1fr;font-size:13px}
 .kv.kv-side dt,.kv.kv-side dd{padding:7px 0}
 .mix td small.bdate{display:block;font-size:10px;color:var(--ink-3);font-family:var(--mono);line-height:1.2}
+/* 신나 · 경화제 제품 — 편집기 신나 · 경화 칸 아래 고르기(업체별 묶음) · 상세 배합표 양 아래 작게 */
+.mix-edit select.mx-prod{display:block;width:auto;min-width:100%;max-width:136px;margin-top:2px;padding:2px 1px;font-family:var(--font-sans);font-size:10.5px;text-align:left;color:var(--ink-2);border-color:var(--line-2);background:#fff}
+.mix-edit select.mx-prod.empty{color:var(--ink-3);border-style:dashed}
+.mix-edit select.mx-prod.auto{background:#fafafa;color:var(--ink-2)}
+.mix-edit select.mx-prod.chg{background:var(--chg-bg);border-color:var(--chg-line)}
+.mix-edit select.mx-prod.warn{background:var(--warn-bg);border-color:var(--warn-dot);color:var(--warn)}
+.mix-edit select.mx-prod:focus{border-color:var(--ink);border-style:solid}
+.mix-edit td.mx-wp input{min-width:44px}
+.mix td small.mprod{display:block;font-size:10px;color:var(--ink-3);line-height:1.2;white-space:nowrap;font-family:var(--font-sans)}
 
 /* 잉크 마스터 대화상자 — 업체 · 종류 · 색 (web/js/ink-master.js) */
 .ink-master{width:min(880px,96vw);max-height:90vh;border:1px solid var(--line-2);border-radius:14px;padding:0;color:var(--ink);background:var(--surface);overflow:hidden}

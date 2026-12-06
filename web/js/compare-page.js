@@ -9,7 +9,7 @@
 import { $, $$, App, byId, esc, imgUrl, thumbUrl, toast, vName } from "./core.js";
 import { compareRows, toggleCompare, COMPARE_MAX } from "./compare-rules.js";
 import { workOf } from "./work.js";
-import { inkOrder } from "./detail.js";
+import { inkOrder, inkShort } from "./detail.js";
 
 const LS = "rdp2-compare";
 let onlyDiff = false;
@@ -51,7 +51,7 @@ export function renderCompare() {
     $("#cmp-back").onclick = () => (location.hash = "");
     return;
   }
-  const rows = compareRows(items, { workOf, inkOrder, vName });
+  const rows = compareRows(items, { workOf, inkOrder, inkName: inkShort, vName });
   const diffN = rows.filter((r) => r.differ).length;
   let group = "";
   const body = rows.filter((r) => !onlyDiff || r.differ).map((r) => {

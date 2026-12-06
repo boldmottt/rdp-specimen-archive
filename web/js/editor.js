@@ -4,7 +4,7 @@ import { normMonth } from "./csv-import.js";
 import { statusChoices } from "./table-rules.js";
 import { $, $$, App, RESULT_LABEL, apiDelete, apiGet, apiPost, apiPut, byId, clone, colorNameFor, confirmDialog, deriveId, esc, flushNewPhotos, imgUrl, markSaved, normalizeDoc, remapPid, revOf, saveLS, toast, todayLocal, vName } from "./core.js";
 import { renderCatalog } from "./catalog.js";
-import { addInkTag, bindRecipePreviews, inkCanon, inkInfo, inkLabel, inkOrder, inkPool, inkVendor, isAdditiveInk, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate } from "./detail.js";
+import { addInkTag, bindRecipePreviews, inkCanon, inkInfo, inkLabel, inkOrder, inkPool, inkShort, inkVendor, isAdditiveInk, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate } from "./detail.js";
 import { renderCart } from "./proposal.js";
 // 태그 자동완성 — 기존 태그를 골라 넣게 한다 (web/js/search.js)
 import { bindTagInput } from "./search.js";
@@ -16,7 +16,7 @@ import { startCrop } from "./crop.js";
 import { plateInfo } from "./plates.js";
 // 배합 입력 규칙(다음 배치 이름 · 숫자 읽기 · 중복 표시) — 화면 없이 검사한다(tests/mix-rules.test.mjs)
 import { addAmount, batchDiff, blankMix, copyMixTo, fmtG, fmtPct, inkShares, inkSum, layerNo, mixIssues, mixOrder, mixTotal, nextBatch, normLayer, parseAmount, parseLab, prevInLayer } from "./mix-rules.js";
-import { ADDITIVE_KINDS, groupInks, isDefaultInkOrder, moveGroup, moveInkInGroup, sortAdditives } from "./ink-rules.js";
+import { ADDITIVE_KINDS, PRODUCT_KIND, findProduct, groupInks, isDefaultInkOrder, mixVendors, moveGroup, moveInkInGroup, productGroups, productMismatch, sortAdditives, suggestProduct } from "./ink-rules.js";
 import { openInkMaster } from "./ink-master.js";
 import { rerender } from "./main.js";
 
@@ -147,8 +147,8 @@ const MIX_HELP_KEY = "rdp2-mixhelp";          // 배합 도움말 펼침 — 보
 const NODB_TIP = "회사 DB 칸과 연결되지 않은 잉크 — 이 잉크가 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다. 컬러연구소 공통 잉크 목록에서 DB 잉크를 연결하세요";
 const MEMO_TIP = "이 배치에서 무엇을 바꿨나 — 상세 배합표·배치 비교에 보이고, DB에 새로 넣을 때 함께 갑니다";
 const AUTO_MEMO_TIP = "앞 배치와 바뀐 점을 저절로 적었어요 — 값을 더 바꾸면 따라 바뀌고, 고쳐 쓰면 그대로 둡니다 (지우면 다시 적지 않습니다)";
-const inkShort = (n) => (inkInfo(n) && inkInfo(n).short_name) || n;
-const DIFF_OPT = { order: (ns) => inkOrder(ns), name: inkShort };
+// detail.js 와 서로 불러오는 모듈이라 함수로 감싼다(모듈을 읽는 순간에는 inkShort 가 아직 없을 수 있다)
+const DIFF_OPT = { order: (ns) => inkOrder(ns), name: (n) => inkShort(n) };
 // 이번 편집에서 숫자를 고친 배치 · 저절로 적은 변경 메모 · 저절로 적은 메모를 지운 배치(다시 적지 않음)
 // — 배합 객체를 열쇠로 기억만 한다(저장되는 데이터에는 아무것도 붙이지 않는다)
 const touched = new WeakSet();
@@ -164,6 +164,72 @@ function mixDiffs(mixes) {
     const p = ms[prev[i]];
     return { prevMi: prev[i], prev: String(p.batch || "").trim() || "(이름 없음)", ...batchDiff(p, m, DIFF_OPT) };
   });
+}
+/* 신나 · 경화제 제품 — 잉크 마스터에 종류 신나 · 경화제로 등록한 것 중에서 배합 줄마다 고른다(규칙은 ink-rules.js).
+ * 아카이브에만 저장한다 — 회사 DB(rdp_mixes)에는 제품 칸이 없다 */
+const catInks = () => (App.inkCatalog && App.inkCatalog.inks) || [];
+// 이번 편집에서 저절로 고른 제품 · 사람이 고르거나 지운 제품(배합 → 첨가제 이름 집합) · 새로 만든 배치
+// — 기억만 하고 저장하지 않는다
+const autoProd = new WeakMap();
+const manualProd = new WeakMap();
+const fresh = new WeakSet();
+const prodOf = (m, k) => String((m && m[k + "Product"]) || "").trim();
+const isAutoProd = (m, k) => !!(autoProd.get(m) && autoProd.get(m).has(k));
+const isManualProd = (m, k) => !!(manualProd.get(m) && manualProd.get(m).has(k));
+/** 제품 칸을 보일까(첨가제별) — 그 종류 제품이 잉크 마스터에 있거나, 이 컬러 배합에 이미 적힌 제품이 있을 때 */
+function productCols(mixes) {
+  const out = {};
+  Object.entries(PRODUCT_KIND).forEach(([k, kind]) => {
+    out[k] = catInks().some((i) => i.kind === kind) || (mixes || []).some((m) => prodOf(m, k));
+  });
+  return out;
+}
+/** 제품 고르기 칸의 선택지 — 업체별 묶음(이 줄 잉크의 업체가 먼저). 목록에 없는 저장값도 그대로 남긴다 */
+function productOptions(m, k) {
+  const kind = PRODUCT_KIND[k], cur = prodOf(m, k), cat = catInks();
+  const hit = findProduct(cur, cat, kind);
+  const vendors = mixVendors(m.inks, inkVendor);
+  const opt = (i) => `<option value="${esc(i.name)}"${hit && hit.name === i.name ? " selected" : ""}>${esc(i.short_name || i.name)}</option>`;
+  return '<option value="">제품 —</option>'
+    + (cur && !hit ? `<option value="${esc(cur)}" selected>${esc(cur)}${App.inkCatalog ? " (목록에 없음)" : ""}</option>` : "")
+    + productGroups(kind, cat, vendors).map((g) => `<optgroup label="${esc(g.vendor || NO_VENDOR)}${vendors.includes(g.vendor) ? " · 이 줄 잉크" : ""}">${g.items.map(opt).join("")}</optgroup>`).join("");
+}
+/** 제품 칸의 모양 · 설명 — 앞 배치와 다름(chg) · 이 줄 잉크와 다른 업체(warn) · 저절로 고름(auto) · 비었음(empty) */
+function productState(m, k, diff) {
+  const kind = PRODUCT_KIND[k], cur = prodOf(m, k), cat = catInks();
+  const hit = findProduct(cur, cat, kind);
+  const vendors = mixVendors(m.inks, inkVendor);
+  const wrong = cur ? productMismatch(cur, kind, cat, vendors) : "";
+  const auto = !!cur && isAutoProd(m, k);
+  const what = !cur ? `${kind} 제품 — 잉크 마스터에 종류 '${kind}'로 등록한 것에서 골라요 (아카이브에만 저장 · 회사 DB에는 제품 칸이 없어요)`
+    : hit ? `${kind} 제품 ${hit.name} · ${hit.vendor ? `업체 ${hit.vendor}` : "업체 미지정"}`
+      : `${kind} 제품 ${cur} — 잉크 마스터 목록에 없는 이름이에요`;
+  const tip = [
+    wrong ? `⚠ 이 줄 잉크는 ${vendors.join(" · ")} 것인데 이 ${kind}는 ${wrong} 제품이에요 — 맞는지 확인해 주세요` : "",
+    what,
+    auto ? `이 줄 잉크 업체의 ${kind}라서 저절로 골랐어요 — 다르면 바꿔 주세요` : "",
+  ].filter(Boolean).join(" · ");
+  return { chg: !!(diff && diff.cells[k + "Product"]), warn: !!wrong, auto, empty: !cur, tip: chgTip(diff, k + "Product", tip) };
+}
+/**
+ * 제품을 저절로 고른다 — 양이 적힌 첨가제만, 고를 것이 분명할 때(이 줄 잉크가 한 업체 것 · 그 업체 제품이 하나).
+ * 빈 제품 칸은 fill 일 때만 채우고, 저절로 고른 것은 잉크가 바뀌면 따라간다.
+ * 사람이 고르거나 '제품 —'으로 지운 칸, 저장돼 있던 제품은 건드리지 않는다.
+ * @param only 이 첨가제만(없으면 신나 · 경화제 둘 다). 바꿨으면 true
+ */
+function autoProducts(m, fill, only) {
+  let done = false;
+  Object.entries(PRODUCT_KIND).forEach(([k, kind]) => {
+    if (only && k !== only) return;
+    const cur = prodOf(m, k);
+    if (isManualProd(m, k) || (cur && !isAutoProd(m, k)) || (!cur && !fill) || !mixAddVal(m, k)) return;
+    const pick = suggestProduct(kind, catInks(), mixVendors(m.inks, inkVendor));
+    if (!pick || pick === cur) return;
+    m[k + "Product"] = pick;
+    autoProd.set(m, new Set([...(autoProd.get(m) || []), k]));
+    done = true;
+  });
+  return done;
 }
 /** 앞 배치와 다른 칸의 설명 — 원래 설명(base) 뒤에 '앞 배치 B1: 5 → 지금 4' */
 function chgTip(diff, mf, base) {
@@ -506,12 +572,20 @@ export function renderDrawer() {
     const aliasInks = usedInk.filter((n) => { const i = inkInfo(n); return i && i.name !== n; });
     const helpOpen = (() => { try { return localStorage.getItem(MIX_HELP_KEY) === "1"; } catch (e) { return false; } })();
     // 숫자 칸 — 아래 작은 글씨(잉크: 잉크 합 대비 % · 첨가제: 다른 단위). 앞 배치와 다른 칸은 파랗게(.chg)
-    const numCell = (mi, mf, val, label, base, width, sub) => {
+    // extra: 칸 아래에 덧붙일 것(신나 · 경화 칸의 제품 고르기) — 있으면 입력칸이 칸 너비를 채운다
+    const numCell = (mi, mf, val, label, base, width, sub, extra) => {
       const tip = chgTip(diffs[mi], mf, base);
-      return `<td class="mx"><input data-mf="${esc(mf)}" inputmode="decimal" value="${esc(val)}"${diffs[mi] && diffs[mi].cells[mf] ? ' class="chg"' : ""} style="width:${width}px" aria-label="${esc(label)}" title="${esc(tip)}" data-tip="${esc(tip)}" data-base="${esc(base)}"><small class="mx-sub" data-sub="${esc(mf)}">${esc(sub || "")}</small></td>`;
+      return `<td class="mx${extra ? " mx-wp" : ""}"><input data-mf="${esc(mf)}" inputmode="decimal" value="${esc(val)}"${diffs[mi] && diffs[mi].cells[mf] ? ' class="chg"' : ""} style="width:${extra ? "100%" : width + "px"}" aria-label="${esc(label)}" title="${esc(tip)}" data-tip="${esc(tip)}" data-base="${esc(base)}"><small class="mx-sub" data-sub="${esc(mf)}">${esc(sub || "")}</small>${extra || ""}</td>`;
     };
-    const addCell = (m, mi, k, label, calc) => numCell(mi, k + "G", mixAddVal(m, k), `${label} (g 또는 %)`, `${label} — g 또는 잉크 대비 %(예: 30%)`, 44, calc.sub[k + "G"]);
-    const head = `<tr><th><span class="sr-only">고르기</span></th><th>도수</th><th title="이 배합이 DB에 들어가는 동판 · 패턴 코드 (도수 머리줄에서 정함)">동판·패턴</th><th>배치</th>${inkCols.length ? inkCols.map((c) => `<th>${inkLabel(c)}${inkDbCode(c) === "" ? `<i class="ink-nodb" title="${esc(NODB_TIP)}">DB✕</i>` : ""}</th>`).join("") : '<th class="ink-none">잉크</th>'}${showMatting ? "<th>소광</th>" : ""}<th>신나</th><th>경화</th><th title="잉크만 더한 g (아래 작은 글씨: 첨가제까지 더한 총량)">잉크 합</th><th>실측 LAB</th><th>예상색</th><th>결과</th><th>기준</th><th>변경 메모</th><th></th></tr>`;
+    // 신나 · 경화제 제품 — 그 종류 제품이 잉크 마스터에 있거나 이 컬러에 적힌 제품이 있을 때만 칸이 생긴다
+    const prodOn = productCols(v.mixes);
+    const prodSel = (m, mi, k) => {
+      const st = productState(m, k, diffs[mi]);
+      return `<select data-mf="${k}Product" class="mx-prod${st.empty ? " empty" : ""}${st.chg ? " chg" : ""}${st.warn ? " warn" : ""}${st.auto ? " auto" : ""}" aria-label="${esc(PRODUCT_KIND[k])} 제품" title="${esc(st.tip)}">${productOptions(m, k)}</select>`;
+    };
+    const addCell = (m, mi, k, label, calc) => numCell(mi, k + "G", mixAddVal(m, k), `${label} (g 또는 %)`, `${label} — g 또는 잉크 대비 %(예: 30%)`, 44, calc.sub[k + "G"], prodOn[k] ? prodSel(m, mi, k) : "");
+    const addHead = (k, label) => `<th${prodOn[k] ? ` title="${label} 양(g 또는 잉크 대비 %) · 아래 칸: ${PRODUCT_KIND[k]} 제품(잉크 마스터)"` : ""}>${label}</th>`;
+    const head = `<tr><th><span class="sr-only">고르기</span></th><th>도수</th><th title="이 배합이 DB에 들어가는 동판 · 패턴 코드 (도수 머리줄에서 정함)">동판·패턴</th><th>배치</th>${inkCols.length ? inkCols.map((c) => `<th>${inkLabel(c)}${inkDbCode(c) === "" ? `<i class="ink-nodb" title="${esc(NODB_TIP)}">DB✕</i>` : ""}</th>`).join("") : '<th class="ink-none">잉크</th>'}${showMatting ? "<th>소광</th>" : ""}${addHead("thinner", "신나")}${addHead("hardener", "경화")}<th title="잉크만 더한 g (아래 작은 글씨: 첨가제까지 더한 총량)">잉크 합</th><th>실측 LAB</th><th>예상색</th><th>결과</th><th>기준</th><th>변경 메모</th><th></th></tr>`;
     let prevLayer = null;
     const rows = order.map((mi) => {
       const m = v.mixes[mi];
@@ -632,6 +706,9 @@ export function renderDrawer() {
             <li>잉크 태그 줄 끝의 <b>순서 바꾸기</b>로 태그를 끌어서(←→ 키도 됩니다) 원하는 순서로 놓을 수 있습니다. 표의 잉크 열 · 상세 배합표 · 비교 화면도 그 순서를 따르고, 정한 순서는 저장됩니다. <b>기본 순서로</b>는 rdp.db 7색 칸 순서 → 이름순.</li>
             <li><b>잉크 마스터</b>에서 잉크마다 <b>업체</b> · 종류 · 색(SCI 은폐 도막 LAB)을 정합니다. 업체가 있으면 태그가 <b>업체별로 묶이고</b>, 업체 이름을 누르면 그 묶음을 통째로 접고 펼 수 있습니다(접힌 묶음의 '사용 n'은 이 컬러에 쓰는 잉크 수).
               투명 잉크 · 신나 · 경화제는 색값이 없는 투명으로 다룹니다 — 신나 · 경화제의 양은 표의 신나 · 경화 칸에 적습니다. 색상칩: 체크무늬 = 투명, 빈 동그라미 = 아직 색(LAB)이 없는 잉크.</li>
+            <li>신나 · 경화 칸 아래에서 <b>제품</b>을 고릅니다 — 잉크 마스터에 종류 신나 · 경화제로 등록한 것이 업체별로 나오고, 이 줄 잉크의 업체가 맨 위입니다.
+              신나 · 경화 양을 적을 때 이 줄 잉크가 한 업체 것이고 그 업체 제품이 하나뿐이면 저절로 고르고(회색 칸 — 다르면 바꾸세요), 잉크와 다른 업체 제품이면 노랗게 알려 줍니다.
+              [+ 다음 배치]는 제품도 이어받습니다. 제품은 아카이브에만 저장되고 회사 DB에는 가지 않습니다(DB에 제품 칸이 없어요). 새 제품은 <b>잉크 마스터</b> [+ 항목 추가]로 등록합니다.</li>
             <li>색상칩은 SCI 은폐 도막 측정색이며 배합 예상색과 다릅니다. <b>DB✕</b> 잉크는 회사 DB 칸과 연결되지 않아, 그 잉크가 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다.</li>
             <li>배합은 도수 머리줄의 <b>동판 · 패턴 코드</b>에 속해서 DB에도 그 패턴 코드로 들어갑니다.</li>
           </ul>
@@ -866,6 +943,14 @@ export function renderDrawer() {
         inp.classList.toggle("chg", !!(df && df.cells[inp.dataset.mf]));
         setTip(inp, chgTip(df, inp.dataset.mf, inp.dataset.base || ""));
       });
+      // 제품 칸 — 앞 배치와 다름 · 잉크와 다른 업체 · 저절로 고름. 고르는 중이 아니면 선택지도 새로(이 줄 잉크의 업체가 맨 위)
+      tr.querySelectorAll('select[data-mf$="Product"]').forEach((sel) => {
+        const k = sel.dataset.mf.slice(0, -"Product".length);
+        const st = productState(m, k, df);
+        ["chg", "warn", "auto", "empty"].forEach((c) => sel.classList.toggle(c, st[c]));
+        sel.title = st.tip;
+        if (document.activeElement !== sel) sel.innerHTML = productOptions(m, k);
+      });
       const memo = tr.querySelector('[data-mf="change"]');
       if (memo) memo.placeholder = memoHint(m, df);
     };
@@ -966,6 +1051,7 @@ export function renderDrawer() {
       if (why) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
     };
     const isAdd = (f) => /^(matting|thinner|hardener)G$/.test(f);
+    const isProd = (f) => /^(thinner|hardener)Product$/.test(f);
     // 쓰는 중인 숫자(끝이 쉼표·점, 부호만) — 칸을 떠날 때 판단한다
     const typing = (t) => /^[+-]?$|[.,]$/.test(String(t).trim()) && String(t).trim() !== "";
     // 다시 그려도 입력하던 칸에 초점을 돌려준다(도수를 바꾸면 줄이 다른 묶음으로 옮겨 가 표를 다시 그린다)
@@ -1040,7 +1126,10 @@ export function renderDrawer() {
           const k = f.slice(4);
           const was = m.inks[k];
           if (r.empty) delete m.inks[k]; else m.inks[k] = r.value;
-          if (was !== m.inks[k]) afterAmount(mi);
+          if (was !== m.inks[k]) {
+            autoProducts(m, fresh.has(m));    // 새로 만든 배치는 잉크 업체가 정해지면 제품을 고르고, 저절로 고른 제품은 따라간다
+            afterAmount(mi);
+          }
         } else if (f === "isReference") {
           m.isReference = el.checked;
           if (el.checked) v.mixes.forEach((x) => { if (x !== m && x.layer === m.layer) x.isReference = false; });
@@ -1059,7 +1148,18 @@ export function renderDrawer() {
           if (r.empty) { m[k + "G"] = null; delete m[k + "Pct"]; }
           else if (r.pct) { m[k + "Pct"] = r.value; delete m[k + "G"]; }
           else { m[k + "G"] = r.value; delete m[k + "Pct"]; }
-          if (mixAddVal(m, k) !== was) afterAmount(mi);
+          if (mixAddVal(m, k) !== was) {
+            if (PRODUCT_KIND[k]) autoProducts(m, !was || fresh.has(m), k);   // 양을 처음 적으면 제품도 저절로(분명할 때만)
+            afterAmount(mi);
+          }
+        } else if (isProd(f)) {
+          // 신나 · 경화제 제품 — 사람이 고른 것은 잉크가 바뀌어도 그대로, '제품 —'으로 지우면 다시 채우지 않는다
+          const k = f.slice(0, -"Product".length);
+          const was = prodOf(m, k);
+          if (el.value.trim()) m[f] = el.value.trim(); else delete m[f];
+          if (autoProd.get(m)) autoProd.get(m).delete(k);
+          manualProd.set(m, new Set([...(manualProd.get(m) || []), k]));
+          if (prodOf(m, k) !== was) afterAmount(mi); else refreshDiff(mi);
         } else {
           m[f] = el.value;
           if (f === "batch") {
@@ -1423,7 +1523,11 @@ export function renderDrawer() {
     // 도수 묶음 머리의 [+ 다음 배치] — 그 도수의 마지막 배치를 복사해 다음 번호로(색을 맞춰 가는 흐름: B1 → B2 → B3)
     $$("[data-nextbatch]").forEach((b) => (b.onclick = () => {
       const layer = b.dataset.nextbatch;
+      const src = (v.mixes || []).filter((x) => String(x.layer ?? "").trim() === String(layer ?? "").trim()).pop();
       const c = nextBatch(v.mixes, layer, layerPlate(v, layer), todayLocal());
+      fresh.add(c);
+      if (src && autoProd.get(src)) autoProd.set(c, new Set(autoProd.get(src)));   // 저절로 고른 제품은 이어받아도 잉크를 따라간다
+      autoProducts(c, true);                          // 앞 배치에 제품이 없었으면 잉크 업체로 고를 수 있을 때만
       v.mixes.push(c);
       renderDrawer();
       focusRow(v.mixes.length - 1);
@@ -1432,7 +1536,9 @@ export function renderDrawer() {
     $$("[data-blankbatch]").forEach((b) => (b.onclick = () => {
       const layer = b.dataset.blankbatch;
       const names = (v.mixes || []).filter((x) => (x.layer || "") === layer).map((x) => x.batch);
-      v.mixes.push(blankMix(layer, layerPlate(v, layer), names, todayLocal()));
+      const c = blankMix(layer, layerPlate(v, layer), names, todayLocal());
+      fresh.add(c);
+      v.mixes.push(c);
       renderDrawer();
       focusRow(v.mixes.length - 1);
     }));
@@ -1447,6 +1553,7 @@ export function renderDrawer() {
       const m = blankMix(layer, v.layerPlates[layer], [], todayLocal());
       delete m.mattingG; delete m.thinnerG; delete m.hardenerG;
       Object.assign(m, { mattingPct: 2, thinnerPct: 30, hardenerPct: 20 });   // 흔히 쓰는 첨가 비율 — 칸에 '30%'처럼 보인다
+      fresh.add(m);                                   // 잉크를 적어 업체가 정해지면 신나 · 경화제 제품을 저절로
       v.mixes.push(m);
       renderDrawer();
       focusRow(v.mixes.length - 1);

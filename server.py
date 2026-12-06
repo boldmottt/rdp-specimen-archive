@@ -283,6 +283,9 @@ def rename_pattern(old_id: str, new_id: str, data: bytes):
         raise
 
 MIX_NUM_FIELDS = ("mattingPct", "mattingG", "thinnerPct", "thinnerG", "hardenerPct", "hardenerG")
+# 신나 · 경화제 제품(잉크 마스터의 신나 · 경화제 이름) — 아카이브에만 남는다. rdp_mixes 에는 제품 칼럼이 없어 DB로 보내지 않는다
+MIX_TEXT_FIELDS = ("thinnerProduct", "hardenerProduct")
+MIX_TEXT_MAX = 80
 
 
 def _num(val, where, errors, allow_negative=False):
@@ -534,6 +537,22 @@ def validate_pattern(doc: dict):
             for k in ("layer", "batch", "plate"):
                 if m.get(k) is not None and not isinstance(m[k], (str, int, float)):
                     errors.append(f"{where}: {k} 형식이 올바르지 않습니다")
+            for k in MIX_TEXT_FIELDS:
+                if k not in m:
+                    continue
+                if m[k] is None:
+                    del m[k]
+                    continue
+                if not isinstance(m[k], str):
+                    errors.append(f"{where}: {k}는 글자여야 합니다")
+                    continue
+                t = m[k].strip()
+                if not t:
+                    del m[k]                        # 고르지 않음 — 빈 칸을 남기지 않는다
+                elif len(t) > MIX_TEXT_MAX or any(ord(c) < 32 or ord(c) == 127 for c in t):
+                    errors.append(f"{where}: {k}는 제어 문자 없이 {MIX_TEXT_MAX}자까지 적어 주세요")
+                else:
+                    m[k] = t
     for v in vars_:
         if isinstance(v, dict) and v.get("sameAs"):
             if v["sameAs"] == v.get("id") or v["sameAs"] not in seen:

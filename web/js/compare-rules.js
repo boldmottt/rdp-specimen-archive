@@ -15,7 +15,7 @@ const t = (x) => (x == null ? "" : Array.isArray(x) ? x.join(", ") : String(x)).
 const n = (x) => { const v = Number(x); return Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : t(x); };
 
 /** 도수별 대표 배합: 기준(*) → 없으면 마지막 줄 */
-export function layerRecipe(mixes, layer, inkOrder) {
+export function layerRecipe(mixes, layer, inkOrder, name) {
   const rows = (mixes || []).filter((m) => m && t(m.layer) === layer);
   if (!rows.length) return "";
   const m = rows.find((x) => x.isReference) || rows[rows.length - 1];
@@ -23,14 +23,19 @@ export function layerRecipe(mixes, layer, inkOrder) {
   const ordered = inkOrder ? inkOrder(names) : names;
   const inks = ordered.map((k) => `${k} ${n(m.inks[k])}`).join(" · ");
   const add = [["thinner", "신나"], ["hardener", "경화"], ["matting", "소광"]]
-    .map(([k, l]) => (m[k + "G"] != null ? `${l} ${n(m[k + "G"])}g` : m[k + "Pct"] != null ? `${l} ${n(m[k + "Pct"])}%` : ""))
+    .map(([k, l]) => {
+      const amt = m[k + "G"] != null ? `${n(m[k + "G"])}g` : m[k + "Pct"] != null ? `${n(m[k + "Pct"])}%` : "";
+      const prod = t(m[k + "Product"]);                     // 신나 · 경화제 제품(잉크 마스터) — 있으면 양 뒤에
+      if (!amt && !prod) return "";
+      return [l, amt, prod && `(${name ? name(prod) : prod})`].filter(Boolean).join(" ");
+    })
     .filter(Boolean).join(" · ");
   return `${t(m.batch)}${m.isReference ? "*" : ""}: ${inks || "—"}${add ? " / " + add : ""}${rows.length > 1 ? ` (배치 ${rows.length})` : ""}`;
 }
 
 /**
  * @param items [{p, v}] — 열 순서
- * @param opt   {workOf(p,v), inkOrder(names), vName(v)}
+ * @param opt   {workOf(p,v), inkOrder(names), inkName(n): 신나 · 경화제 제품 표시 이름, vName(v)}
  * @returns [{key, label, group, values:[string], differ}]
  */
 export function compareRows(items, opt = {}) {
@@ -62,7 +67,7 @@ export function compareRows(items, opt = {}) {
     .sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b));
   layers.forEach((L) => {
     add("동판·배합", "plate." + L, `${L} 동판`, (p, v) => (v.layerPlates || {})[L]);
-    add("동판·배합", "mix." + L, `${L} 배합`, (p, v) => layerRecipe(v.mixes, L, opt.inkOrder));
+    add("동판·배합", "mix." + L, `${L} 배합`, (p, v) => layerRecipe(v.mixes, L, opt.inkOrder, opt.inkName));
   });
   add("기타", "note", "메모", (p, v) => v.note);
   return rows;

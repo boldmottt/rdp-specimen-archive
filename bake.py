@@ -58,8 +58,10 @@ def _mix_html(m) -> str:
     extra = []
     for key, label in (("thinner", "신너"), ("hardener", "경화제"), ("matting", "소광")):
         pct, g = m.get(key + "Pct"), m.get(key + "G")
-        if _s(pct) or _s(g):
-            extra.append(f"{label} {_num(pct) + '%' if _s(pct) else ''}{' (' + _num(g) + 'g)' if _s(g) else ''}")
+        prod = _s(m.get(key + "Product"))          # 신나 · 경화제 제품(잉크 마스터 이름) — 있으면 괄호 안에
+        if _s(pct) or _s(g) or prod:
+            paren = ", ".join(x for x in ((_num(g) + "g") if _s(g) else "", _e(prod)) if x)
+            extra.append(f"{label} {_num(pct) + '%' if _s(pct) else ''}{' (' + paren + ')' if paren else ''}".replace("  ", " "))
     head = " ".join(x for x in (_e(m.get("layer")), f"배치 {_e(m.get('batch'))}" if _s(m.get("batch")) else "",
                                  f"동판 {_e(m.get('plate'))}" if _s(m.get("plate")) else "") if x)
     tail = " · ".join(_e(x) for x in (m.get("result"), m.get("note"), m.get("date")) if _s(x))

@@ -35,6 +35,7 @@ const VAR = [["colorName", "컬러명"], ["colorCode", "컬러코드"], ["status
   ["vehicles", `${FIELD_LABEL.vehicles}(이 컬러만)`], ["coating", "도장 컬러", coatText], ["rating", "별점"], ["layerPlates", "도수별 동판", platesText]];
 const MIX_NUM = [["mattingPct", "소광제%"], ["mattingG", "소광제g"], ["thinnerPct", "신나%"], ["thinnerG", "신나g"],
   ["hardenerPct", "경화제%"], ["hardenerG", "경화제g"]];
+const MIX_TEXT = [["thinnerProduct", "신나 제품"], ["hardenerProduct", "경화제 제품"]];
 
 /** list: [키, 이름, 보이는 글자로 바꾸기(없으면 s)] — 바꾼 글자끼리 비교해서 보이는 것과 '바뀜'이 늘 맞는다 */
 function fields(out, prefix, a, b, list) {
@@ -49,11 +50,12 @@ const vLabel = (v) => s(v.colorName) || s(v.colorCode) || s(v.id) || "컬러";
 const mixKey = (m) => `${s(m.layer)}|${s(m.batch)}|${s(m.plate)}`;
 const mixName = (m) => [s(m.layer), s(m.batch), s(m.plate) && `(${s(m.plate)})`].filter(Boolean).join(" ") || "배합";
 
-/** 배합 한 줄의 값이 바뀌었는가 — 잉크·첨가제·결과·기준 */
+/** 배합 한 줄의 값이 바뀌었는가 — 잉크·첨가제(양 · 제품)·결과·기준 */
 function mixChanged(a, b) {
   const ink = (m) => JSON.stringify(Object.entries(m.inks || {}).filter(([, g]) => Number(g)).map(([k, g]) => [k, Number(g)]).sort());
   if (ink(a) !== ink(b)) return "잉크";
   for (const [k, label] of MIX_NUM) if (s(a[k]) !== s(b[k])) return label;
+  for (const [k, label] of MIX_TEXT) if (s(a[k]) !== s(b[k])) return label;
   if (s(a.result) !== s(b.result)) return "결과";
   if (!!a.isReference !== !!b.isReference) return "기준 배합";
   if (labText(a.labSci) !== labText(b.labSci) || labText(a.labSce) !== labText(b.labSce)) return "실측 LAB";

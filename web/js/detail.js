@@ -117,6 +117,8 @@ export function inkInfo(name) {
 
 /* 잉크 마스터(컬러연구소 라이브러리) — 업체 · 종류. 신나 · 경화제는 늘 투명이고 잉크 열로 넣지 않는다 */
 export const inkVendor = (n) => (inkInfo(n) && inkInfo(n).vendor) || "";
+/** 짧은 이름(약칭) — 잉크 · 신나 · 경화제. 마스터에 없으면 받은 이름 그대로 */
+export const inkShort = (n) => (inkInfo(n) && inkInfo(n).short_name) || n;
 export const isAdditiveInk = (n) => ADDITIVE_KINDS.includes((inkInfo(n) || {}).kind);
 /** 색값이 없는 항목인가 — 투명 잉크 · 신나 · 경화제 */
 export const isClearInk = (n) => { const i = inkInfo(n); return !!(i && (i.clear || ADDITIVE_KINDS.includes(i.kind))); };
@@ -248,6 +250,13 @@ export function mixTable(mixes) {
   const hasMatting = mixes.some((m) => m.mattingPct != null || m.mattingG != null);
   const hasLab = mixes.some((m) => m.labSce || m.labSci);
   const amount = (g, pct) => (g != null ? `${g}g` : pct != null ? `${pct}%` : "—");
+  // 신나 · 경화제 제품(잉크 마스터) — 양 아래 작게. 마스터에서 지운 이름은 그대로 보인다
+  const prod = (x) => {
+    const p = String(x ?? "").trim();
+    if (!p) return "";
+    const i = inkInfo(p);
+    return html`<small class="mprod" title="${i ? `${i.name} · ${i.vendor ? `업체 ${i.vendor}` : "업체 미지정"}` : `${p} · 잉크 마스터에 없는 이름`}">${(i && i.short_name) || p}</small>`;
+  };
   const head = html`<tr><th>배치</th>${used.map((c) => html`<th>${raw(inkLabel(c))}</th>`)}${hasMatting ? raw("<th>소광</th>") : ""}<th>신나</th><th>경화</th>${hasLab ? raw("<th>LAB</th>") : ""}<th>잉크 합</th><th>예상색</th><th>결과</th><th>변경 메모</th></tr>`;
   // 배치 만든 날(편집기 [+ 다음 배치]가 적는다) — 이름 밑에 작게 월.일
   const md = (d) => { const x = /^\d{4}-(\d{2})-(\d{2})/.exec(String(d || "")); return x ? `${x[1]}.${x[2]}` : ""; };
@@ -255,8 +264,8 @@ export function mixTable(mixes) {
       <td${m.date ? raw(` title="만든 날 ${esc(fmtDate(m.date))}"`) : ""}>${m.batch}${m.isReference ? " *" : ""}${md(m.date) ? html`<small class="bdate">${md(m.date)}</small>` : ""}</td>
       ${used.map((c) => html`<td>${m.inks && m.inks[c] != null ? m.inks[c] : "—"}</td>`)}
       ${hasMatting ? html`<td>${amount(m.mattingG, m.mattingPct)}</td>` : ""}
-      <td>${amount(m.thinnerG, m.thinnerPct)}</td>
-      <td>${amount(m.hardenerG, m.hardenerPct)}</td>
+      <td>${amount(m.thinnerG, m.thinnerPct)}${prod(m.thinnerProduct)}</td>
+      <td>${amount(m.hardenerG, m.hardenerPct)}${prod(m.hardenerProduct)}</td>
       ${hasLab ? html`<td>${m.labSce || m.labSci ? html`<span class="lab-line"><i class="labsw" style="background:${labToCss(m.labSce || m.labSci)}"></i>${labText(m.labSce || m.labSci)}</span>` : "—"}</td>` : ""}
       <td>${inkSum(m) || "—"}</td>
       <td><button type="button" class="mini-btn" data-recipe-preview="${mi}">예상색</button></td>
@@ -266,7 +275,7 @@ export function mixTable(mixes) {
 }
 /* 같은 도수 배치끼리 나란히 — 바로 앞 배치보다 늘었으면 +, 줄었으면 − (규칙은 mix-compare.js) */
 function openBatchCompare(title, rows) {
-  const r = batchCompare(rows, inkOrder);
+  const r = batchCompare(rows, inkOrder, inkShort);
   const cell = (c, unit) => c.v == null
     ? `<td class="${c.changed ? "bc-chg" : ""}">${c.changed ? "없앰" : "—"}</td>`
     : `<td class="${c.changed ? "bc-chg" : ""}">${esc(c.v)}${unit === "%" ? "%" : ""}${c.d ? `<small class="${c.d > 0 ? "up" : "down"}">${esc(deltaText(c.d))}</small>` : ""}</td>`;

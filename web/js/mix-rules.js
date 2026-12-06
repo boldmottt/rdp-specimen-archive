@@ -279,14 +279,17 @@ export function prevInLayer(mixes) {
 }
 
 const ADD_LABEL = { matting: "소광", thinner: "신나", hardener: "경화" };
+const PRODUCT_LABEL = { thinner: "신나 제품", hardener: "경화제 제품" };
 
 /**
  * 앞 배치와 바뀐 점 — 칸마다 {from, to} 와 변경 메모용 한 줄 요약.
  *   잉크: 없던 잉크는 0 에서, 뺀 잉크는 0 으로(BK 5→4 · WH 0→3 · RD 2→0)
  *   첨가제: 적은 단위 그대로(신나 30%→25% · 경화 10g→12g) — 단위만 바뀌어도 바뀐 것으로 본다
+ *   신나 · 경화제 제품: 두 배치 모두 적혀 있고 다를 때만(신나 제품 T-1→T-2) — 앞 배치에 안 적었던 제품을
+ *     이번에 적은 것은 기록이 늘어난 것이지 배합을 바꾼 것이 아니다
  * @param prev 앞 배치(없으면 바뀐 점 없음)
- * @param opt  {order(names): 잉크 표시 순서, name(n): 잉크 표시 이름}
- * @returns {cells, text} — cells 의 키는 편집기 입력칸 이름(data-mf: "ink:BK" · "thinnerG")과 같다
+ * @param opt  {order(names): 잉크 표시 순서, name(n): 잉크 · 제품 표시 이름}
+ * @returns {cells, text} — cells 의 키는 편집기 입력칸 이름(data-mf: "ink:BK" · "thinnerG" · "thinnerProduct")과 같다
  */
 export function batchDiff(prev, m, opt) {
   const o = opt || {};
@@ -301,11 +304,20 @@ export function batchDiff(prev, m, opt) {
     parts.push(`${o.name ? o.name(k) : k} ${plain(x)}→${plain(y)}`);
   });
   const t = (v) => (v == null ? "0" : v.src === "pct" ? `${plain(v.pct)}%` : `${plain(v.g)}g`);
+  const nm = (v) => (o.name ? o.name(v) : v);
   ["matting", "thinner", "hardener"].forEach((k) => {
     const x = t(addAmount(prev, k)), y = t(addAmount(m, k));
-    if (x === y) return;
-    cells[k + "G"] = { from: x, to: y };
-    parts.push(`${ADD_LABEL[k]} ${x}→${y}`);
+    if (x !== y) {
+      cells[k + "G"] = { from: x, to: y };
+      parts.push(`${ADD_LABEL[k]} ${x}→${y}`);
+    }
+    if (!PRODUCT_LABEL[k]) return;
+    const p = s(prev[k + "Product"]), q = s(m[k + "Product"]);
+    if (!p || !q || p === q) return;
+    // 표시 이름(약칭)이 같으면 헷갈리지 않게 정식명으로
+    const [from, to] = nm(p) === nm(q) ? [p, q] : [nm(p), nm(q)];
+    cells[k + "Product"] = { from, to };
+    parts.push(`${PRODUCT_LABEL[k]} ${from}→${to}`);
   });
   return { cells, text: parts.join(" · ") };
 }

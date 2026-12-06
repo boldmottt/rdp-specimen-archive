@@ -233,3 +233,19 @@ test("batchDiff — 앞 배치와 바뀐 칸과 변경 메모용 요약", () => 
   const o = batchDiff({ inks: { WH: 1, BK: 1 } }, { inks: { WH: 2, BK: 2 } }, { order: (ns) => ns.slice().sort(), name: (n) => n.toLowerCase() });
   assert.equal(o.text, "bk 1→2 · wh 1→2", "잉크 순서 · 표시 이름은 화면 규칙을 받는다");
 });
+
+test("batchDiff — 신나 · 경화제 제품은 둘 다 적혀 있고 다를 때만, 그 첨가제 양 바로 뒤에", () => {
+  const short = (n) => ({ "가신나 T-1": "T-1", "나신나 N-7": "N-7" })[n] || n;
+  const b1 = { inks: { BK: 5 }, thinnerPct: 30, thinnerProduct: "가신나 T-1", hardenerG: 10 };
+  const b2 = { inks: { BK: 5 }, thinnerPct: 25, thinnerProduct: "나신나 N-7", hardenerG: 12, hardenerProduct: "가경화제 H-1" };
+  const d = batchDiff(b1, b2, { name: short });
+  assert.deepEqual(d.cells, {
+    thinnerG: { from: "30%", to: "25%" },
+    thinnerProduct: { from: "T-1", to: "N-7" },
+    hardenerG: { from: "10g", to: "12g" },
+  }, "앞 배치에 안 적었던 경화제 제품은 바뀐 것이 아니다");
+  assert.equal(d.text, "신나 30%→25% · 신나 제품 T-1→N-7 · 경화 10g→12g");
+  assert.equal(batchDiff({ inks: {}, thinnerProduct: "가신나 T-1" }, { inks: {} }).text, "", "제품을 지운 것도 배합 변경이 아니다");
+  assert.equal(batchDiff({ inks: {}, thinnerProduct: "A 신나" }, { inks: {}, thinnerProduct: "B 신나" }, { name: () => "같은 약칭" }).text,
+    "신나 제품 A 신나→B 신나", "약칭이 같으면 정식명으로");
+});

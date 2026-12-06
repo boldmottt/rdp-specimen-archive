@@ -116,7 +116,9 @@ class InkIdentityTests(unittest.TestCase):
         """데모 라이브러리 — 지어낸 업체 둘 · 업체의 신나 · 경화제(투명). 합성 라이브러리(테스트용)는 그대로."""
         rows = {r["name"]: r for r in api.ink_catalog(api.validate(synth.demo_library()))["inks"]}
         self.assertEqual({r["vendor"] for r in rows.values()}, {"데모잉크 A", "데모잉크 B"})
-        self.assertEqual(sorted(n for n, r in rows.items() if r["kind"]), ["데모경화제 H-1", "데모신나 T-1"])
+        self.assertEqual(sorted(n for n, r in rows.items() if r["kind"]),
+                         ["데모경화제 H-1", "데모경화제 H-2", "데모신나 T-1", "데모신나 T-2"])
+        self.assertEqual({r["vendor"] for r in rows.values() if r["kind"]}, {"데모잉크 A", "데모잉크 B"})
         self.assertTrue(all(rows[n]["clear"] and rows[n]["swatches"]["sci"] is None for n in ("CL", "데모신나 T-1", "데모경화제 H-1")))
         self.assertEqual(len(synth.library()["inks"]), 8)
         self.assertNotIn("vendor", synth.library()["inks"][0])

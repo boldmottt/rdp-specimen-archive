@@ -370,6 +370,26 @@ class ValidationTests(Base):
         self.assertEqual(m2["thinnerG"], 3.0)
         self.assertEqual(m2["labSce"], {"L": 50.0, "a": -1.5, "b": 2})
 
+    def test_mix_products_trimmed_and_checked(self):
+        """신나 · 경화제 제품 — 앞뒤 공백 떼고, 빈 칸 · None 은 지운다. 글자가 아니거나 너무 길면 저장하지 않는다."""
+        for val in (12, ["T-1"], "x" * 81, "T\x01"):
+            bad = json.loads(json.dumps(self.doc))
+            bad["variations"][0]["mixes"][0]["thinnerProduct"] = val
+            self.assertIn("thinnerProduct", " ".join(self.bad(bad)))
+        nul = json.loads(json.dumps(self.doc))
+        nul["variations"][0]["mixes"][0]["hardenerProduct"] = None
+        self.assertEqual(server.validate_pattern(nul), [])
+        self.assertNotIn("hardenerProduct", nul["variations"][0]["mixes"][0])
+        d = json.loads(json.dumps(self.doc))
+        m = d["variations"][0]["mixes"][0]
+        m["thinnerProduct"] = "  데모신나 T-1 "
+        m["hardenerProduct"] = "   "
+        st, r = self.put("P-W01", d, rev=self.rev)
+        self.assertEqual(st, 200, r)
+        m2 = self.read_pattern("P-W01")["variations"][0]["mixes"][0]
+        self.assertEqual(m2["thinnerProduct"], "데모신나 T-1")
+        self.assertNotIn("hardenerProduct", m2)
+
     def test_duplicate_reference_is_warning(self):
         d = json.loads(json.dumps(self.doc))
         d["variations"][0]["mixes"] = [mix("1도", "B1", "26_001", isReference=True),

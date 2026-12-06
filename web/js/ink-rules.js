@@ -24,6 +24,83 @@ export function sortAdditives(list) {
     s(a && a.vendor).localeCompare(s(b && b.vendor)) || k(a) - k(b) || s(a && a.name).localeCompare(s(b && b.name)));
 }
 
+/* ---------------- 신나 · 경화제 제품 (배합 줄의 thinnerProduct · hardenerProduct) ----------------
+ * 업체마다 쓰는 신나 · 경화제가 달라서 배합 줄마다 어느 제품을 썼는지 적는다 — 잉크 마스터에 종류 신나 · 경화제로
+ * 등록한 항목의 정식명을 저장한다. 아카이브에만 남는다(회사 DB rdp_mixes 에는 제품 칸이 없다).
+ */
+
+/** 배합의 첨가제 칸 → 잉크 마스터 종류. 저장 칸 이름은 첨가제 + "Product" (thinnerProduct · hardenerProduct) */
+export const PRODUCT_KIND = { thinner: "신나", hardener: "경화제" };
+
+const txt = (x) => String(x ?? "").trim();
+const catList = (cat, kind) => (Array.isArray(cat) ? cat : []).filter((i) => i && txt(i.name) && (!kind || i.kind === kind));
+
+/**
+ * 저장된 제품 이름 → 잉크 마스터 항목(정식명이 먼저, 그다음 약칭 · 별칭 — 대소문자 무시). 그 종류에 없으면 null
+ * @param cat 공통 잉크 목록(App.inkCatalog.inks) — [{ name, short_name, aliases, vendor, kind }]
+ */
+export function findProduct(name, cat, kind) {
+  const key = txt(name).toLowerCase();
+  if (!key) return null;
+  const list = catList(cat, kind);
+  return list.find((i) => txt(i.name) === txt(name))
+    || list.find((i) => [i.name, i.short_name, ...(Array.isArray(i.aliases) ? i.aliases : [])].some((x) => txt(x).toLowerCase() === key))
+    || null;
+}
+
+/**
+ * 배합 한 줄 잉크의 업체 — 양이 0보다 큰 잉크만, 업체를 안 정한 잉크는 뺀다(처음 나온 순서, 겹치지 않게)
+ * @param inks     m.inks ({이름: g})
+ * @param vendorOf 이름 → 업체("" 모름)
+ */
+export function mixVendors(inks, vendorOf) {
+  const out = [];
+  Object.entries(inks && typeof inks === "object" ? inks : {}).forEach(([k, g]) => {
+    if (!(Number(g) > 0)) return;
+    const v = txt(vendorOf ? vendorOf(k) : "");
+    if (v && !out.includes(v)) out.push(v);
+  });
+  return out;
+}
+
+/**
+ * 제품 고르기 목록 — 업체별 묶음 [{ vendor, items }]. 이 줄 잉크의 업체(vendors)가 먼저, 나머지 업체는 이름순,
+ * 업체 미지정("")은 맨 끝. 묶음 안은 이름순
+ */
+export function productGroups(kind, cat, vendors) {
+  const mine = (Array.isArray(vendors) ? vendors : []).map(txt);
+  const by = new Map();
+  catList(cat, kind).forEach((i) => {
+    const v = txt(i.vendor);
+    if (!by.has(v)) by.set(v, []);
+    by.get(v).push(i);
+  });
+  const rank = (v) => { const at = mine.indexOf(v); return at >= 0 ? at : v ? mine.length : mine.length + 1; };
+  return Array.from(by.keys()).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+    .map((v) => ({ vendor: v, items: by.get(v).slice().sort((a, b) => txt(a.name).localeCompare(txt(b.name))) }));
+}
+
+/**
+ * 고를 것이 분명할 때만 제품 정식명 — 이 줄 잉크가 한 업체 것뿐이고, 그 업체의 그 종류 제품이 하나뿐일 때. 아니면 ""
+ */
+export function suggestProduct(kind, cat, vendors) {
+  const vs = (Array.isArray(vendors) ? vendors : []).map(txt).filter(Boolean);
+  if (vs.length !== 1) return "";
+  const hit = catList(cat, kind).filter((i) => txt(i.vendor) === vs[0]);
+  return hit.length === 1 ? txt(hit[0].name) : "";
+}
+
+/**
+ * 고른 제품이 이 줄 잉크와 다른 업체 것인가 — 다르면 그 제품의 업체, 같거나 알 수 없으면 ""
+ * (제품 · 잉크 어느 쪽이든 업체를 모르면 따지지 않는다. 잉크가 여러 업체면 그중 하나와 같으면 된다)
+ */
+export function productMismatch(product, kind, cat, vendors) {
+  const p = findProduct(product, cat, kind);
+  const pv = p ? txt(p.vendor) : "";
+  const vs = (Array.isArray(vendors) ? vendors : []).map(txt).filter(Boolean);
+  return pv && vs.length && !vs.includes(pv) ? pv : "";
+}
+
 /** rdp.db 7색 칼럼 순서 — 기본 순서의 앞자리 */
 export const INK_PRIORITY = ["800MT", "700BK", "100WH", "200YE-L", "300RD", "800CL", "200YE-D"];
 

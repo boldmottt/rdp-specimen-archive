@@ -1,7 +1,7 @@
 /* 잉크 표시 순서 테스트 — node --test tests/ink-rules.test.mjs */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ADDITIVE_KINDS, INK_PRIORITY, applyMasterRows, groupInks, isDefaultInkOrder, masterKind, moveGroup, moveInk, moveInkInGroup, parseLabTriple, sortAdditives, sortInks } from "../web/js/ink-rules.js";
+import { ADDITIVE_KINDS, INK_PRIORITY, PRODUCT_KIND, applyMasterRows, findProduct, groupInks, isDefaultInkOrder, masterKind, mixVendors, moveGroup, moveInk, moveInkInGroup, parseLabTriple, productGroups, productMismatch, sortAdditives, sortInks, suggestProduct } from "../web/js/ink-rules.js";
 
 // 공통 잉크 목록 흉내 — 약칭 · 별칭을 정식명으로
 const ALIAS = { MT: "800MT", BK: "700BK", WH: "100WH", RD: "300RD" };
@@ -187,4 +187,66 @@ test("applyMasterRows — 종류 바꾸기: 투명 → 유색은 빈 측정 칸,
   ], { cards: { black: { sci: [27, 0, 0] } } });
   assert.deepEqual([doc.inks[0].clear, doc.inks[0].kind, doc.inks[0].cal.black_bg], [false, "", { sci: [27, 0, 0] }]);
   assert.deepEqual([doc.inks[1].clear, doc.inks[1].kind, doc.inks[1].db_ink, doc.inks[1].cal.solid], [true, "경화제", "", {}]);
+});
+
+/* ---------------- 신나 · 경화제 제품 ---------------- */
+// 공통 잉크 목록 흉내 — 업체 둘(가 · 나), 업체마다 신나 · 경화제
+const CAT = [
+  { name: "WH", short_name: "WH", aliases: ["흰"], vendor: "가", kind: "" },
+  { name: "BL", short_name: "BL", aliases: [], vendor: "나", kind: "" },
+  { name: "가신나 T-1", short_name: "T-1", aliases: ["t1"], vendor: "가", kind: "신나" },
+  { name: "가경화제 H-1", short_name: "H-1", aliases: [], vendor: "가", kind: "경화제" },
+  { name: "나신나 N-7", short_name: "N-7", aliases: [], vendor: "나", kind: "신나" },
+  { name: "나신나 N-9", short_name: "N-9", aliases: [], vendor: "나", kind: "신나" },
+  { name: "무명 신나", short_name: "", aliases: [], vendor: "", kind: "신나" },
+];
+const PVENDOR = { WH: "가", 흰: "가", BL: "나" };
+const vendorOf = (n) => PVENDOR[n] || "";
+
+test("PRODUCT_KIND — 첨가제 칸 → 잉크 마스터 종류", () => {
+  assert.deepEqual(PRODUCT_KIND, { thinner: "신나", hardener: "경화제" });
+  assert.ok(Object.values(PRODUCT_KIND).every((k) => ADDITIVE_KINDS.includes(k)));
+});
+
+test("findProduct — 정식명 먼저, 약칭 · 별칭은 대소문자 무시, 종류가 다르면 없음", () => {
+  assert.equal(findProduct("가신나 T-1", CAT, "신나").vendor, "가");
+  assert.equal(findProduct(" T-1 ", CAT, "신나").name, "가신나 T-1");
+  assert.equal(findProduct("T1", CAT, "신나").name, "가신나 T-1");
+  assert.equal(findProduct("가신나 T-1", CAT, "경화제"), null);
+  assert.equal(findProduct("없는 신나", CAT, "신나"), null);
+  assert.equal(findProduct("", CAT, "신나"), null);
+  assert.equal(findProduct("T-1", null, "신나"), null);
+});
+
+test("mixVendors — 양이 있는 잉크의 업체만, 처음 나온 순서 · 겹치지 않게", () => {
+  assert.deepEqual(mixVendors({ BL: 3, WH: 5, 흰: 1 }, vendorOf), ["나", "가"]);
+  assert.deepEqual(mixVendors({ WH: 0, BL: "" , ZZ: 4 }, vendorOf), [], "0g · 빈 칸 · 업체 모르는 잉크는 뺀다");
+  assert.deepEqual(mixVendors(null, vendorOf), []);
+});
+
+test("productGroups — 업체별 묶음, 이 줄 잉크 업체가 먼저 · 업체 미지정은 맨 끝", () => {
+  const g = productGroups("신나", CAT, ["나"]);
+  assert.deepEqual(g.map((x) => x.vendor), ["나", "가", ""]);
+  assert.deepEqual(g[0].items.map((i) => i.name), ["나신나 N-7", "나신나 N-9"]);
+  assert.deepEqual(productGroups("신나", CAT).map((x) => x.vendor), ["가", "나", ""], "잉크 업체를 모르면 이름순");
+  assert.deepEqual(productGroups("경화제", CAT, ["나"]).map((x) => [x.vendor, x.items.length]), [["가", 1]]);
+  assert.deepEqual(productGroups("신나", []), []);
+});
+
+test("suggestProduct — 잉크가 한 업체 것이고 그 업체 제품이 하나일 때만", () => {
+  assert.equal(suggestProduct("신나", CAT, ["가"]), "가신나 T-1");
+  assert.equal(suggestProduct("경화제", CAT, ["가"]), "가경화제 H-1");
+  assert.equal(suggestProduct("신나", CAT, ["나"]), "", "그 업체 신나가 둘 — 사람이 고른다");
+  assert.equal(suggestProduct("경화제", CAT, ["나"]), "", "그 업체 경화제가 없다");
+  assert.equal(suggestProduct("신나", CAT, ["가", "나"]), "", "업체가 섞인 배합");
+  assert.equal(suggestProduct("신나", CAT, []), "", "잉크 업체를 모른다");
+});
+
+test("productMismatch — 이 줄 잉크와 다른 업체 제품이면 그 업체", () => {
+  assert.equal(productMismatch("나신나 N-7", "신나", CAT, ["가"]), "나");
+  assert.equal(productMismatch("N-7", "신나", CAT, ["가", "나"]), "", "잉크 업체 중 하나와 같으면 괜찮다");
+  assert.equal(productMismatch("가신나 T-1", "신나", CAT, ["가"]), "");
+  assert.equal(productMismatch("무명 신나", "신나", CAT, ["가"]), "", "제품 업체를 모르면 따지지 않는다");
+  assert.equal(productMismatch("나신나 N-7", "신나", CAT, []), "", "잉크 업체를 모르면 따지지 않는다");
+  assert.equal(productMismatch("목록에 없음", "신나", CAT, ["가"]), "");
 });
