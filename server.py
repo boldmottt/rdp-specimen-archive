@@ -1110,18 +1110,47 @@ def ink_registry():
     return lab_api.model.InkRegistry(lab_api.load_library(DATA).get("inks") or [])
 
 
+def _spot_grams(value):
+    """배합 칸 값 → 별색으로 셀 g (0보다 큰 유한한 수만). 틀린 값은 None — to_db 가 알린다."""
+    if isinstance(value, bool):
+        return None
+    try:
+        g = float(value)
+    except (TypeError, ValueError):
+        return None
+    return g if math.isfinite(g) and g > 0 else None
+
+
 def db_document(doc):
-    """DB 전송용 사본만 7개 코드로 변환. 일부 성분을 버린 배합은 절대 보내지 않는다."""
-    registry = ink_registry()
+    """DB 전송용 사본만 7개 코드로 변환. 일부 성분을 버린 배합은 절대 보내지 않는다.
+    별색(여러 잉크를 미리 섞어 만든 잉크)은 회사 DB에 칸이 없어 막는다 — 재료 잉크로 나눠 보내지도 않는다
+    (DB에서 다시 가져오면 재료 잉크로 바뀌어 아카이브의 별색 기록이 사라진다). 별색 문제는 따로 한 줄(spot)."""
+    lib = lab_api.load_library(DATA)
+    registry = lab_api.model.InkRegistry(lib.get("inks") or [])
+    spots = {lab_api.model.ink_key(s["name"]): s["name"] for s in lab_api.spots_of(lib, registry)}
     prepared = copy.deepcopy(doc)
     issues = []
     for v in prepared.get("variations") or []:
         for m in v.get("mixes") or []:
+            where = {"vid": v.get("id"), "layer": m.get("layer"), "batch": m.get("batch"), "plate": m.get("plate")}
+            inks = m.get("inks") or {}
+            if spots and isinstance(inks, dict):
+                found, rest = [], {}
+                for name, value in inks.items():
+                    key = lab_api.model.ink_key(name)
+                    g = _spot_grams(value)
+                    if key in spots and key not in registry.lookup and g is not None:
+                        found.append(f"{spots[key]} {g:g}g")
+                    else:
+                        rest[name] = value
+                if found:
+                    issues.append(dict(where, spot=True, reason=f"별색 {' · '.join(found)}: 회사 DB에 별색 칸 없음 "
+                                                                "(재료 잉크로 나눠 보내지 않음)"))
+                inks = rest
             try:
-                m["inks"] = registry.to_db(m.get("inks") or {})
+                m["inks"] = registry.to_db(inks)
             except lab_api.model.ModelError as e:
-                issues.append({"vid": v.get("id"), "layer": m.get("layer"), "batch": m.get("batch"),
-                               "plate": m.get("plate"), "reason": str(e)})
+                issues.append(dict(where, reason=str(e)))
     return prepared, issues
 
 
@@ -1140,8 +1169,14 @@ def plan_hash(plan, doc) -> str:
 def plan_push(doc, assigned, old_rows=0, old_key=None, taken=None):
     prepared, issues = db_document(doc)
     if issues:
+        spot = any(x.get("spot") for x in issues)
+        ink = not all(x.get("spot") for x in issues)
+        why = [
+            "별색이 든 배합이 있습니다 — 회사 DB에는 별색 칸이 없어 보낼 수 없습니다(재료 잉크로 나눠 보내지 않습니다)." if spot else "",
+            "DB에 연결되지 않은 잉크 또는 중복 연결이 있습니다. 컬러연구소에서 연결을 확인하세요." if ink else "",
+        ]
         return {"updates": [], "inserts": [], "moves": [], "skipped": issues, "ink_errors": issues,
-                "blocked": "DB에 연결되지 않은 잉크 또는 중복 연결이 있습니다. 컬러연구소에서 연결을 확인하세요. 전체 전송을 중단합니다."}
+                "blocked": " ".join([x for x in why if x] + ["전체 전송을 중단합니다."])}
     missing = rdp_missing_ink_cols()
     used = sorted({k for v in prepared.get("variations") or [] for m in v.get("mixes") or []
                    for k, x in (m.get("inks") or {}).items() if k in missing and float(x or 0)})

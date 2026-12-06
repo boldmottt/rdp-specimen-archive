@@ -1,6 +1,7 @@
 """컬러연구소 API — 시편 아카이브 서버(server.py)가 /api/lab/* 요청을 넘긴다.
 
 저장하는 것은 측색 라이브러리 하나뿐이다: <dataRoot>/_lab/library.json
+(잉크 · 별색 · 도장 시편 · 동판 · 전사 시료 · 보정 프로필 — 별색은 아카이브 배합 탭 [별색 마스터]가 고친다)
 아카이브 시편 · 작업일지 · rdp.db는 읽기만 한다.
 """
 import contextvars
@@ -118,7 +119,7 @@ def validate(doc):
     """저장 전에 형식을 검사하고 정리한 문서를 돌려준다."""
     if not isinstance(doc, dict):
         raise model.ModelError("라이브러리 형식 오류")
-    for key in ("inks", "substrates", "plates", "transfers"):
+    for key in ("inks", "spots", "substrates", "plates", "transfers"):
         if doc.get(key) is not None and not isinstance(doc[key], list):
             raise model.ModelError(f"{key}는 목록이어야 합니다")
     for key in ("settings", "fits"):
@@ -218,6 +219,7 @@ def validate(doc):
         plates.append(d)
     transfers = [_check_transfer(t, i + 1) for i, t in enumerate(doc.get("transfers") or [])]
     registry = model.InkRegistry(inks)
+    spots = _check_spots(doc.get("spots"), registry)
     for t in transfers:
         for layer in (t.get("layer1"), t.get("layer2")):
             if layer:
@@ -244,8 +246,112 @@ def validate(doc):
             settings[k] = str(st[k]).strip()[:80]
     if any(cards.values()):
         settings["cards"] = {k: v for k, v in cards.items() if v}
-    return {"schema": "colorlab/v1", "inks": inks, "substrates": subs, "plates": plates, "transfers": transfers,
-            "settings": settings, "fits": _check_fits(doc.get("fits"))}
+    return {"schema": "colorlab/v1", "inks": inks, "spots": spots, "substrates": subs, "plates": plates,
+            "transfers": transfers, "settings": settings, "fits": _check_fits(doc.get("fits"))}
+
+
+SPOT_PARTS_MAX = 12
+
+
+def _check_spots(raw, registry):
+    """별색 — 여러 잉크를 미리 섞어 만든 잉크(예: 투명 잉크 80 + 유색 잉크 20). 아카이브 배합에는 잉크처럼
+    한 칸으로 적고, 예상색은 재료 잉크로 나눠 계산한다(expand_spots). 회사 DB에는 별색 칸이 없다.
+      · 이름: 잉크 이름 · 약칭 · 별칭 · 회사 DB 잉크 칸 이름과 겹치면 안 된다(대소문자 · 앞뒤 공백 무시)
+      · 재료: 2~12가지, 비율은 0보다 큰 수(80 : 20 · 8 : 2 모두 같은 별색). 공통 잉크 목록의 정식명으로 바꿔 둔다.
+        아카이브 배합처럼 미등록 잉크도 받는다(예상색 계산 때 '라이브러리에 없는 잉크'로 알린다).
+        신나 · 경화제 · 다른 별색은 재료로 넣지 않는다
+      · 색(선택): 섞은 별색을 잰 값 — 잉크의 은폐 도막과 같은 형식(SCI · SCE · 분광)"""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(s, dict) for s in raw):
+        raise model.ModelError("별색 형식 오류")
+    names = [model.InkRegistry._label(s.get("name", ""), "별색 이름") for s in raw]
+    keys = {}
+    for name in names:
+        key = model.ink_key(name)
+        if key in registry.lookup:
+            raise model.ModelError(f"별색 {name}: 잉크 {registry.lookup[key]}의 이름 · 약칭 · 별칭과 겹칩니다")
+        if name.upper() in model.DB_INK_CODES:
+            raise model.ModelError(f"별색 {name}: 회사 DB 잉크 칸 이름은 별색 이름으로 쓸 수 없습니다")
+        if key in keys:
+            raise model.ModelError(f"별색 이름 중복: {name}")
+        keys[key] = name
+    out = []
+    for s, name in zip(raw, names):
+        comps = s.get("components")
+        if not isinstance(comps, list) or not 2 <= len(comps) <= SPOT_PARTS_MAX:
+            raise model.ModelError(f"별색 {name}: 재료 잉크를 2~{SPOT_PARTS_MAX}가지 적어 주세요")
+        parts, seen = [], set()
+        for c in comps:
+            if not isinstance(c, dict):
+                raise model.ModelError(f"별색 {name}: 재료 형식 오류")
+            ink = registry.resolve(model.InkRegistry._label(c.get("ink", ""), f"별색 {name} 재료 이름"))
+            key = model.ink_key(ink)
+            if key in keys:
+                raise model.ModelError(f"별색 {name}: 별색 {keys[key]}은(는) 재료로 넣을 수 없어요 — 그 별색의 재료 잉크를 직접 적어 주세요")
+            kind = (registry.inks.get(ink) or {}).get("kind")
+            if kind in model.ADDITIVE_KINDS:
+                raise model.ModelError(f"별색 {name}: {ink}은(는) {kind} — 신나 · 경화제의 양은 배합의 신나 · 경화 칸에 적어요")
+            if key in seen:
+                raise model.ModelError(f"별색 {name}: 재료 {ink}이(가) 두 번 있어요 (약칭 · 별칭 포함)")
+            seen.add(key)
+            v = _num(c.get("parts"), f"별색 {name} {ink} 비율")
+            if isinstance(c.get("parts"), bool) or not 0 < v <= 1e6:
+                raise model.ModelError(f"별색 {name} {ink}: 비율은 0보다 큰 숫자로 적어 주세요")
+            parts.append({"ink": ink, "parts": v})
+        d = {"name": name, "components": parts, "note": str(s.get("note") or "").strip()}
+        color = _check_meas(s.get("color"), f"별색 {name} 색")
+        if color:
+            d["color"] = color
+        out.append(d)
+    return out
+
+
+def spots_of(doc, registry):
+    """저장된 별색(서버가 저장할 때 검사한 것). 손으로 고친 파일이 틀렸으면 없는 셈 친다 —
+    별색 마스터에서 다시 저장하면 무엇이 틀렸는지 알려 준다."""
+    try:
+        return _check_spots(doc.get("spots"), registry)
+    except model.ModelError:
+        return []
+
+
+def _grams(name, value):
+    try:
+        g = float(value)
+    except (TypeError, ValueError):
+        raise model.ModelError(f"{name}: 잉크량은 숫자여야 합니다")
+    if isinstance(value, bool) or not math.isfinite(g) or g < 0:
+        raise model.ModelError(f"{name}: 잉크량은 유한한 0 이상 숫자여야 합니다")
+    return g
+
+
+def expand_spots(inks, doc, registry):
+    """배합의 별색 g → 재료 잉크 g (별색 마스터 비율대로). 등록된 잉크 이름이 먼저다(별색 이름은 잉크와 겹칠 수 없다).
+    반환: (나눈 배합 {이름: g}, 안내 문구 목록). 받은 배합은 그대로 둔다. inks 가 객체가 아니면 그대로 돌려준다."""
+    if not isinstance(inks, dict):
+        return inks, []
+    spots = {model.ink_key(s["name"]): s for s in spots_of(doc, registry)}
+    out, notes = {}, []
+    for name, value in inks.items():
+        key = model.ink_key(name)
+        spot = None if key in registry.lookup else spots.get(key)
+        g = _grams(name, value)
+        if spot is None:
+            out[name] = out.get(name, 0.0) + g
+            continue
+        if not g:
+            continue
+        total = sum(c["parts"] for c in spot["components"])
+        split, ratio = [], []
+        for c in spot["components"]:
+            share = g * c["parts"] / total
+            out[c["ink"]] = out.get(c["ink"], 0.0) + share
+            split.append(f"{c['ink']} {share:.2f}g")
+            ratio.append(f"{c['parts']:g}")
+        notes.append(f"별색 {spot['name']} {g:g}g은 별색 마스터 비율({' : '.join(ratio)})대로 "
+                     f"{' + '.join(split)}으로 나눠 계산했습니다.")
+    return out, notes
 
 
 def _check_tolerance(t):
@@ -510,7 +616,19 @@ def ink_catalog(doc):
     cards = (doc.get("settings") or {}).get("cards") or {}
     subs += [{"ref": name, "modes": [m for m in model.MODES if model.has(cards[key], m, "xyz")]}
              for name, key in model.CARDS.items() if cards.get(key)]
-    return {"inks": rows, "lookup": registry.lookup, "db_codes": list(model.DB_INK_CODES),
+    spots = []
+    for s in spots_of(doc, registry):
+        total = sum(c["parts"] for c in s["components"])
+        swatches = {}
+        for mode in model.MODES:
+            swatch = _swatch(s.get("color"), mode)
+            if swatch:
+                swatch["in_gamut"] = cm.in_gamut(swatch["lab"])
+            swatches[mode] = swatch
+        spots.append({"name": s["name"], "note": s["note"], "swatches": swatches,
+                      "components": [{"ink": c["ink"], "parts": c["parts"], "pct": c["parts"] / total * 100,
+                                      "registered": c["ink"] in registry.inks} for c in s["components"]]})
+    return {"inks": rows, "lookup": registry.lookup, "db_codes": list(model.DB_INK_CODES), "spots": spots,
             "substrates": subs, "plates": [p["lot"] for p in doc.get("plates") or []],
             "updatedAt": doc.get("updatedAt") or ""}
 
@@ -526,7 +644,8 @@ def recipe_preview(lib, doc, body, mode):
         value = raw.get(key)
         if not isinstance(value, dict) or value.get("g") is None:
             raise model.ModelError(f"{label} 사용량(g)을 입력하세요 (미사용이면 0)")
-    recipe = lib.recipe(raw)
+    expanded, spot_notes = expand_spots(raw.get("inks"), doc, lib.registry)
+    recipe = lib.recipe(dict(raw, inks=expanded))
     substrate = _substrate(body)
     if not substrate:
         raise model.ModelError("예상색을 계산할 바탕을 선택하세요")
@@ -547,11 +666,11 @@ def recipe_preview(lib, doc, body, mode):
     result = model.predict(lib, substrate, recipe, mode=mode, plate=plate, coverage={"1도": tone})
     total = sum(recipe["inks"].values())
     ingredients = [{"name": n, "g": g, "pct": g / total * 100} for n, g in recipe["inks"].items()]
-    warnings = ["모델 예상색이며 실측값이 아닙니다. 혼합·새 바탕은 실측 검증이 필요합니다.",
+    warnings = ["모델 예상색이며 실측값이 아닙니다. 혼합·새 바탕은 실측 검증이 필요합니다.", *spot_notes,
                 f"분광으로 계산한 LAB는 D65·{lib.observer}° 기준입니다 (라이브러리 › 계산 설정). 측정 조건과 다르면 비교할 수 없습니다."]
     if not plate:
         warnings.append("동판 미지정: 상대 두께 ×1.00, 퍼짐 없음 가정")
-    if len(ingredients) < len([v for v in (body.get("recipe") or {}).get("inks", {}).values() if float(v) > 0]):
+    if len(ingredients) < len([g for g in expanded.values() if g > 0]):
         warnings.append("정식명과 별칭으로 입력한 같은 잉크의 중량을 합산했습니다.")
     for n in recipe["inks"]:
         solid = (lib.inks[n].get("cal") or {}).get("solid")

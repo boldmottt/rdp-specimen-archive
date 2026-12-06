@@ -4,7 +4,7 @@ import { normMonth } from "./csv-import.js";
 import { statusChoices } from "./table-rules.js";
 import { $, $$, App, RESULT_LABEL, apiDelete, apiGet, apiPost, apiPut, byId, clone, colorNameFor, confirmDialog, conflictText, deriveId, esc, flushNewPhotos, imgUrl, markSaved, normalizeDoc, remapPid, revOf, saveLS, toast, todayLocal, vName } from "./core.js";
 import { renderCatalog } from "./catalog.js";
-import { addInkTag, bindRecipePreviews, inkCanon, inkInfo, inkLabel, inkOrder, inkPool, inkShort, inkVendor, isAdditiveInk, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate } from "./detail.js";
+import { addInkTag, bindRecipePreviews, inkCanon, inkGroup, inkInfo, inkLabel, inkOrder, inkPool, inkShort, inkVendor, isAdditiveInk, isSpotInk, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate, spotInfo } from "./detail.js";
 import { renderCart } from "./proposal.js";
 // 태그 자동완성 — 기존 태그를 골라 넣게 한다 (web/js/search.js)
 import { bindTagInput } from "./search.js";
@@ -18,6 +18,8 @@ import { plateInfo } from "./plates.js";
 import { addAmount, batchDiff, blankMix, copyMixTo, fmtG, fmtPct, inkShares, inkSum, layerNo, mixIssues, mixOrder, mixTotal, nextBatch, normLayer, parseAmount, parseLab, prevInLayer } from "./mix-rules.js";
 import { ADDITIVE_KINDS, PRODUCT_KIND, findProduct, groupInks, isDefaultInkOrder, mixVendors, moveGroup, moveInkInGroup, productGroups, productMismatch, sortAdditives, suggestProduct } from "./ink-rules.js";
 import { openInkMaster } from "./ink-master.js";
+import { openSpotMaster } from "./spot-master.js";
+import { spotRecipeText } from "./spot-rules.js";
 import { rerender } from "./main.js";
 
 /* ---------------- editor drawer ---------------- */
@@ -133,18 +135,23 @@ function mixSetCell(code, m) {
 /** 표 위 요약 — iss 는 mixIssues 결과(줄마다 문제 목록), noDb 는 DB 칸과 연결되지 않은 잉크(noDbInks). 종류마다 한 줄 */
 function issueText(iss, noDb) {
   const n = (k) => (iss || []).filter((x) => x.includes(k)).length;
+  const spots = (noDb || []).filter(isSpotInk), plain = (noDb || []).filter((k) => !isSpotInk(k));
   const skip = [n("plate") ? `동판 없는 줄 ${n("plate")}` : "", n("batch") ? `배치 이름 없는 줄 ${n("batch")}` : ""].filter(Boolean);
   return [
     skip.length ? `⚠ ${skip.join(" · ")} — DB로 보낼 때 건너뜁니다. ${[n("plate") ? "동판은 도수 머리줄의 동판 칸에" : "", n("batch") ? "배치 이름은 노란 칸에" : ""].filter(Boolean).join(", ")} 적어 주세요` : "",
     n("dup") ? `⚠ 도수·배치·동판이 겹치는 줄 ${n("dup")} — DB에는 그중 한 줄만 들어갑니다. 노란 칸의 배치 이름을 다르게 해 주세요` : "",
     n("case") ? `⚠ 대소문자만 다른 배치 이름 ${n("case")}줄 — DB에는 다른 배치로 따로 들어갑니다. 노란 칸을 확인해 주세요` : "",
-    (noDb || []).length ? `⚠ DB에 연결되지 않은 잉크 ${noDb.map(inkShort).join(" · ")} — 이 잉크가 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다. 컬러연구소 공통 잉크 목록에서 DB 잉크를 연결해 주세요` : "",
+    plain.length ? `⚠ DB에 연결되지 않은 잉크 ${plain.map(inkShort).join(" · ")} — 이 잉크가 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다. 컬러연구소 공통 잉크 목록에서 DB 잉크를 연결해 주세요` : "",
+    spots.length ? `⚠ 별색 ${spots.join(" · ")} — 회사 DB에는 별색 칸이 없어, 별색이 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다(재료 잉크로 나눠 보내지 않아요)` : "",
   ].filter(Boolean).join("\n");
 }
 
 /* 배합비 · 앞 배치와 바뀐 점 (계산 규칙은 mix-rules.js — tests/mix-rules.test.mjs) */
 const MIX_HELP_KEY = "rdp2-mixhelp";          // 배합 도움말 펼침 — 보는 사람 브라우저에만 기억한다
 const NODB_TIP = "회사 DB 칸과 연결되지 않은 잉크 — 이 잉크가 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다. 컬러연구소 공통 잉크 목록에서 DB 잉크를 연결하세요";
+const SPOT_NODB_TIP = "별색 — 회사 DB에는 별색 칸이 없어, 이 별색이 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다(재료 잉크로 나눠 보내지 않아요)";
+/** 별색 열의 g 칸 안내 — 재료 비율(예상색은 이 비율로 나눠 계산) */
+const spotCellTip = (name) => { const s = spotInfo(name); return s ? `별색 ${s.name} = ${spotRecipeText(s, inkShort)} — g을 적으면 예상색은 이 비율대로 재료 잉크로 나눠 계산해요` : ""; };
 const MEMO_TIP = "이 배치에서 무엇을 바꿨나 — 상세 배합표·배치 비교에 보이고, DB에 새로 넣을 때 함께 갑니다";
 const AUTO_MEMO_TIP = "앞 배치와 바뀐 점을 저절로 적었어요 — 값을 더 바꾸면 따라 바뀌고, 고쳐 쓰면 그대로 둡니다 (지우면 다시 적지 않습니다)";
 // detail.js 와 서로 불러오는 모듈이라 함수로 감싼다(모듈을 읽는 순간에는 inkShort 가 아직 없을 수 있다)
@@ -318,7 +325,8 @@ function staleDraft(pv) {
 
 function pushPanel(pv) {
   if (pv.ink_errors && pv.ink_errors.length) {
-    return `<div class="push-panel"><div class="pp-blocked">${esc(pv.blocked)}</div><ul>${pv.ink_errors.map((x) => `<li>${esc(x.vid || "")} · ${esc(x.layer || "")} ${esc(x.batch || "-")}: ${esc(x.reason)}</li>`).join("")}</ul><div class="pp-actions"><button class="mini-btn" id="pp-cancel">닫기</button><a href="/lab/#/library" target="_blank" rel="noopener">컬러연구소에서 DB 연결 설정</a><button class="mini-btn" disabled>전체 전송 차단</button></div></div>`;
+    const link = pv.ink_errors.every((x) => x.spot) ? "" : `<a href="/lab/#/library" target="_blank" rel="noopener">컬러연구소에서 DB 연결 설정</a>`;
+    return `<div class="push-panel"><div class="pp-blocked">${esc(pv.blocked)}</div><ul>${pv.ink_errors.map((x) => `<li>${esc(x.vid || "")} · ${esc(x.layer || "")} ${esc(x.batch || "-")}: ${esc(x.reason)}</li>`).join("")}</ul><div class="pp-actions"><button class="mini-btn" id="pp-cancel">닫기</button>${link}<button class="mini-btn" disabled>전체 전송 차단</button></div></div>`;
   }
   if (pv.blocked) {
     const rf = pv.renamedFrom || {};
@@ -557,8 +565,9 @@ export function renderDrawer() {
     const usedInk = Array.from(new Set((v.mixes || []).flatMap((m) => Object.keys(m.inks || {}))));
     const inkCols = inkOrder(Array.from(new Set([...usedInk, ...(v._inkCols || [])])));
     const pool = inkPool(inkCols);
-    // 잉크 마스터에 업체가 하나라도 있으면 업체별로 묶어 보여 준다(묶음째 접기 · 펴기 — App.prop.inkGroupsClosed)
-    const groups = groupInks(pool, inkVendor);
+    // 잉크 마스터에 업체가 하나라도 있으면 업체별로 묶어 보여 준다(묶음째 접기 · 펴기 — App.prop.inkGroupsClosed).
+    // 별색 마스터의 별색은 '별색' 한 묶음
+    const groups = groupInks(pool, inkGroup);
     const grouped = groups.some((g) => g.key);
     const showMatting = v._showMatting != null ? v._showMatting
       : (v.mixes || []).some((m) => m.mattingPct != null || m.mattingG != null);
@@ -585,7 +594,7 @@ export function renderDrawer() {
     };
     const addCell = (m, mi, k, label, calc) => numCell(mi, k + "G", mixAddVal(m, k), `${label} (g 또는 %)`, `${label} — g 또는 잉크 대비 %(예: 30%)`, 44, calc.sub[k + "G"], prodOn[k] ? prodSel(m, mi, k) : "");
     const addHead = (k, label) => `<th${prodOn[k] ? ` title="${label} 양(g 또는 잉크 대비 %) · 아래 칸: ${PRODUCT_KIND[k]} 제품(잉크 마스터)"` : ""}>${label}</th>`;
-    const head = `<tr><th><span class="sr-only">고르기</span></th><th>도수</th><th title="이 배합이 DB에 들어가는 동판 · 패턴 코드 (도수 머리줄에서 정함)">동판·패턴</th><th>배치</th>${inkCols.length ? inkCols.map((c) => `<th>${inkLabel(c)}${inkDbCode(c) === "" ? `<i class="ink-nodb" title="${esc(NODB_TIP)}">DB✕</i>` : ""}</th>`).join("") : '<th class="ink-none">잉크</th>'}${showMatting ? "<th>소광</th>" : ""}${addHead("thinner", "신나")}${addHead("hardener", "경화")}<th title="잉크만 더한 g (아래 작은 글씨: 첨가제까지 더한 총량)">잉크 합</th><th>실측 LAB</th><th>예상색</th><th>결과</th><th>기준</th><th>변경 메모</th><th></th></tr>`;
+    const head = `<tr><th><span class="sr-only">고르기</span></th><th>도수</th><th title="이 배합이 DB에 들어가는 동판 · 패턴 코드 (도수 머리줄에서 정함)">동판·패턴</th><th>배치</th>${inkCols.length ? inkCols.map((c) => `<th>${inkLabel(c)}${inkDbCode(c) === "" ? `<i class="ink-nodb" title="${esc(isSpotInk(c) ? SPOT_NODB_TIP : NODB_TIP)}">DB✕</i>` : ""}</th>`).join("") : '<th class="ink-none">잉크</th>'}${showMatting ? "<th>소광</th>" : ""}${addHead("thinner", "신나")}${addHead("hardener", "경화")}<th title="잉크만 더한 g (아래 작은 글씨: 첨가제까지 더한 총량)">잉크 합</th><th>실측 LAB</th><th>예상색</th><th>결과</th><th>기준</th><th>변경 메모</th><th></th></tr>`;
     let prevLayer = null;
     const rows = order.map((mi) => {
       const m = v.mixes[mi];
@@ -617,7 +626,7 @@ export function renderDrawer() {
         <td><input data-mf="layer" list="mix-layers" value="${esc(lay)}" style="width:44px" aria-label="도수" title="숫자만 적으면 '도'를 붙입니다 (2 → 2도)"></td>
         <td class="${set.cls}" title="${esc(set.title)}">${set.html}</td>
         <td><input data-mf="batch" class="${iss.length ? "warn" : ""}" value="${esc(m.batch || "")}" placeholder="배치 필요" title="${esc(batchTip(iss, m))}" style="width:72px" aria-label="배치"></td>
-        ${inkCols.length ? inkCols.map((c) => numCell(mi, "ink:" + c, mixInkVal(m, c), `${c} g`, "", 46, calc.sub["ink:" + c])).join("") : '<td class="ink-none">↑ 위 잉크 태그를 누르세요</td>'}
+        ${inkCols.length ? inkCols.map((c) => numCell(mi, "ink:" + c, mixInkVal(m, c), `${c} g`, spotCellTip(c), 46, calc.sub["ink:" + c])).join("") : '<td class="ink-none">↑ 위 잉크 태그를 누르세요</td>'}
         ${showMatting ? addCell(m, mi, "matting", "소광", calc) : ""}
         ${addCell(m, mi, "thinner", "신나", calc)}
         ${addCell(m, mi, "hardener", "경화", calc)}
@@ -682,10 +691,11 @@ export function renderDrawer() {
           <span class="it-sep"></span>
           ${grouped ? groups.map((g, gi) => inkGroupHtml(g, gi, inkCols)).join("") : pool.map((t) => addTagHtml(t, inkCols)).join("")}
           <input id="ink-new" placeholder="+ 정식명 또는 별칭" maxlength="80" autocomplete="off" list="shared-ink-names" aria-label="잉크 이름으로 열 추가 (Enter)">
-          <datalist id="shared-ink-names">${((App.inkCatalog && App.inkCatalog.inks) || []).filter((i) => !ADDITIVE_KINDS.includes(i.kind)).flatMap((i) => [...new Set([i.name, i.short_name, ...i.aliases])].map((n) => `<option value="${esc(n)}" label="${esc(i.name)}"></option>`)).join("")}</datalist>
+          <datalist id="shared-ink-names">${((App.inkCatalog && App.inkCatalog.inks) || []).filter((i) => !ADDITIVE_KINDS.includes(i.kind)).flatMap((i) => [...new Set([i.name, i.short_name, ...i.aliases])].map((n) => `<option value="${esc(n)}" label="${esc(i.name)}"></option>`)).join("")}${((App.inkCatalog && App.inkCatalog.spots) || []).map((s) => `<option value="${esc(s.name)}" label="별색"></option>`).join("")}</datalist>
           ${aliasInks.length ? `<button type="button" class="mini-btn" id="normalize-ink-names" title="별칭 ${esc(aliasInks.join(", "))} 을 정식명으로 바꾸고 같은 잉크의 중량을 합칩니다">별칭 정리·중량 합산</button>` : ""}
           ${App.inkCatalogError ? `<span class="it-err">${esc(App.inkCatalogError)}</span><button type="button" class="mini-btn" data-reload-inks>다시 불러오기</button>` : ""}
           <span class="it-tools"><button type="button" class="mini-btn" id="ink-master" title="잉크마다 업체 · 종류(투명 잉크 · 신나 · 경화제) · 색(SCI LAB) — 업체를 정하면 잉크 태그가 업체별로 묶여요">잉크 마스터</button>
+          <button type="button" class="mini-btn" id="spot-master" title="여러 잉크를 미리 섞어 만든 별색 — 이름 · 재료 비율 · 색을 등록하면 잉크 태그 '별색' 묶음에 나와요">별색 마스터</button>
           <button type="button" class="mini-btn" id="ink-sort" title="잉크 태그를 끌어서 원하는 순서로 — 표의 잉크 열 · 상세 배합표도 그 순서를 따릅니다">순서 바꾸기</button></span>
         </div>`}
         <div class="mix-issues" id="mix-issues" role="status"${issueMsg ? "" : " hidden"}>${esc(issueMsg)}</div>
@@ -706,6 +716,9 @@ export function renderDrawer() {
             <li>잉크 태그 줄 끝의 <b>순서 바꾸기</b>로 태그를 끌어서(←→ 키도 됩니다) 원하는 순서로 놓을 수 있습니다. 표의 잉크 열 · 상세 배합표 · 비교 화면도 그 순서를 따르고, 정한 순서는 저장됩니다. <b>기본 순서로</b>는 rdp.db 7색 칸 순서 → 이름순.</li>
             <li><b>잉크 마스터</b>에서 잉크마다 <b>업체</b> · 종류 · 색(SCI 은폐 도막 LAB)을 정합니다. 업체가 있으면 태그가 <b>업체별로 묶이고</b>, 업체 이름을 누르면 그 묶음을 통째로 접고 펼 수 있습니다(접힌 묶음의 '사용 n'은 이 컬러에 쓰는 잉크 수).
               투명 잉크 · 신나 · 경화제는 색값이 없는 투명으로 다룹니다 — 신나 · 경화제의 양은 표의 신나 · 경화 칸에 적습니다. 색상칩: 체크무늬 = 투명, 빈 동그라미 = 아직 색(LAB)이 없는 잉크.</li>
+            <li><b>별색 마스터</b>에서 여러 잉크를 미리 섞어 만든 <b>별색</b>을 이름과 재료 비율로 등록합니다(예: ABC(8:2) = CL 80 : ABC 20).
+              별색은 잉크 태그의 <b>별색</b> 묶음에 나오고, 표에는 잉크처럼 한 칸으로 g을 적습니다. 배합 예상색은 이 비율대로 재료 잉크로 나눠 계산합니다.
+              회사 DB에는 별색 칸이 없어 별색이 든 배합은 DB로 보내기가 멈춥니다. 색상칩이 <b>동그라미</b>면 별색입니다(잰 색이 없으면 재료 비율로 나눈 원).</li>
             <li>신나 · 경화 칸 아래에서 <b>제품</b>을 고릅니다 — 잉크 마스터에 종류 신나 · 경화제로 등록한 것이 업체별로 나오고, 이 줄 잉크의 업체가 맨 위입니다.
               신나 · 경화 양을 적을 때 이 줄 잉크가 한 업체 것이고 그 업체 제품이 하나뿐이면 저절로 고르고(회색 칸 — 다르면 바꾸세요), 잉크와 다른 업체 제품이면 노랗게 알려 줍니다.
               [+ 다음 배치]는 제품도 이어받습니다. 제품은 아카이브에만 저장되고 회사 DB에는 가지 않습니다(DB에 제품 칸이 없어요). 새 제품은 <b>잉크 마스터</b> [+ 항목 추가]로 등록합니다.</li>
@@ -1311,6 +1324,9 @@ export function renderDrawer() {
       onlyMissing: b.dataset.inkMaster === "missing",
       onSaved: () => { renderDrawer(); refocus("#ink-master"); },
     })));
+    // 별색 마스터 — 여러 잉크를 미리 섞어 만든 별색(이름 · 재료 비율 · 색). 저장하면 공통 잉크 목록을 새로 읽고 다시 그린다
+    const spotBtn = $("#spot-master");
+    if (spotBtn) spotBtn.onclick = () => openSpotMaster({ onSaved: () => { renderDrawer(); refocus("#spot-master"); } });
     // 업체 묶음 접기 · 펴기 — 이 브라우저와 서버 화면 상태(App.prop.inkGroupsClosed)에 남는다
     $$("[data-igtog]").forEach((b) => (b.onclick = () => {
       const key = b.dataset.igtog;
@@ -1329,7 +1345,7 @@ export function renderDrawer() {
       const tagSel = (name) => `.ink-tags.sorting [data-inksort="${CSS.escape(name)}"]`;
       // focus: 다시 그린 뒤 초점을 둘 곳(선택자, 또는 선택자를 돌려주는 함수)
       const commit = (order, focus) => {
-        App.prop.inkOrder = isDefaultInkOrder(order, { canon: inkCanon, group: inkVendor }) ? [] : order;
+        App.prop.inkOrder = isDefaultInkOrder(order, { canon: inkCanon, group: inkGroup }) ? [] : order;
         E.inkOrderTouched = true;
         saveLS();
         renderDrawer();
@@ -1402,7 +1418,7 @@ export function renderDrawer() {
           const name = el.dataset.inksort, i = sib.indexOf(name);
           const to = e.key === "Home" ? 0 : e.key === "End" ? sib.length - 1 : i + step;
           if (to < 0 || to >= sib.length || to === i) return;
-          commit(moveInkInGroup(names(), name, to, inkVendor), tagSel(name));
+          commit(moveInkInGroup(names(), name, to, inkGroup), tagSel(name));
         };
       });
       // 업체 묶음 순서 — ‹ 앞으로 · › 뒤로 (업체 미지정은 늘 맨 끝)
@@ -1410,7 +1426,7 @@ export function renderDrawer() {
         const key = b.dataset.igmove, dir = Number(b.dataset.dir);
         const keys = $$("[data-group]", sortBar).map((g) => g.dataset.group).filter(Boolean);
         const sel = (d) => `.ink-tags.sorting [data-igmove="${CSS.escape(key)}"][data-dir="${d}"]`;
-        commit(moveGroup(names(), key, keys.indexOf(key) + dir, inkVendor),
+        commit(moveGroup(names(), key, keys.indexOf(key) + dir, inkGroup),
           () => ($(`${sel(dir)}:not([disabled])`) ? sel(dir) : sel(-dir)));
       }));
     }

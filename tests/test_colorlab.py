@@ -166,6 +166,119 @@ class InkIdentityTests(unittest.TestCase):
         self.assertEqual(resolved, inks)
 
 
+class SpotInkTests(unittest.TestCase):
+    """별색 — 여러 잉크를 미리 섞어 만든 잉크. 라이브러리에 재료 비율로 두고, 예상색은 재료 잉크로 나눠 계산한다."""
+    OK = [{"ink": "CL", "parts": 80}, {"ink": "YE-D", "parts": 20}]
+
+    def doc(self, *spots):
+        return {"inks": [{"name": "800CL", "short_name": "CL", "clear": True, "db_ink": "CL"},
+                         {"name": "200YE-D", "short_name": "YE-D", "aliases": ["Yellow D"], "db_ink": "YE-D",
+                          "cal": {"solid": {"sci": [80, 1, 70]}}},
+                         {"name": "데모신나 T-1", "kind": "신나"}],
+                "spots": list(spots)}
+
+    def test_validate_keeps_spots_with_canonical_components(self):
+        spot = {"name": " SP-1(8:2) ", "components": [{"ink": " cl", "parts": "80"}, {"ink": "yellow d", "parts": 20}],
+                "color": {"sci": [70, 2, 40]}, "note": " 메모 "}
+        s, = api.validate(self.doc(spot))["spots"]
+        self.assertEqual(s["name"], "SP-1(8:2)")
+        self.assertEqual(s["components"], [{"ink": "800CL", "parts": 80.0}, {"ink": "200YE-D", "parts": 20.0}])
+        self.assertEqual(s["color"], {"sci": [70.0, 2.0, 40.0]})
+        self.assertEqual(s["note"], "메모")
+        # 미등록 재료도 받는다(아카이브 배합처럼) · 색은 없어도 된다
+        s, = api.validate(self.doc({"name": "SP-2", "components": [{"ink": "CL", "parts": 1},
+                                                                    {"ink": "NEW-INK", "parts": 1}]}))["spots"]
+        self.assertEqual([c["ink"] for c in s["components"]], ["800CL", "NEW-INK"])
+        self.assertNotIn("color", s)
+        self.assertEqual(api.validate({"inks": []})["spots"], [])
+
+    def test_spot_rules(self):
+        ok = self.OK
+        bad = {
+            "잉크 별칭과 겹침": [{"name": "yellow D", "components": ok}],
+            "DB 칸 이름": [{"name": "bk", "components": ok}],
+            "이름 중복": [{"name": "SP", "components": ok}, {"name": " sp ", "components": ok}],
+            "재료 하나": [{"name": "SP", "components": ok[:1]}],
+            "재료 없음": [{"name": "SP"}],
+            "같은 재료(약칭)": [{"name": "SP", "components": [{"ink": "CL", "parts": 1}, {"ink": "800cl", "parts": 1}]}],
+            "신나": [{"name": "SP", "components": [ok[0], {"ink": "데모신나 T-1", "parts": 5}]}],
+            "별색 재료": [{"name": "SP", "components": ok}, {"name": "SP2", "components": [ok[0], {"ink": "sp", "parts": 1}]}],
+            "비율 0": [{"name": "SP", "components": [ok[0], {"ink": "YE-D", "parts": 0}]}],
+            "비율 글자": [{"name": "SP", "components": [ok[0], {"ink": "YE-D", "parts": "많이"}]}],
+            "비율 참거짓": [{"name": "SP", "components": [ok[0], {"ink": "YE-D", "parts": True}]}],
+            "이름 쉼표": [{"name": "SP,1", "components": ok}],
+            "이름 없음": [{"name": " ", "components": ok}],
+            "색 범위": [{"name": "SP", "components": ok, "color": {"sci": [120, 0, 0]}}],
+            "형식": ["SP"],
+        }
+        for what, spots in bad.items():
+            with self.subTest(what), self.assertRaises(model.ModelError):
+                api.validate(self.doc(*spots))
+        with self.assertRaises(model.ModelError):
+            api.validate({"inks": [], "spots": {"name": "SP"}})
+        # 나중에 고친 잉크의 별칭이 별색 이름과 겹쳐도 막는다(컬러연구소 · 잉크 마스터 저장)
+        doc = self.doc({"name": "SP-1", "components": ok})
+        doc["inks"][1]["aliases"].append("sp-1")
+        with self.assertRaisesRegex(model.ModelError, "별색 SP-1"):
+            api.validate(doc)
+
+    def test_catalog_lists_spots(self):
+        doc = api.validate(self.doc({"name": "SP-1(8:2)", "components": [{"ink": "CL", "parts": 8}, {"ink": "NEW", "parts": 2}],
+                                     "color": {"sci": [70, 2, 40]}}))
+        cat = api.ink_catalog(doc)
+        s, = cat["spots"]
+        self.assertEqual([(c["ink"], round(c["pct"], 6), c["registered"]) for c in s["components"]],
+                         [("800CL", 80.0, True), ("NEW", 20.0, False)])
+        self.assertEqual(s["swatches"]["sci"]["lab"], [70, 2, 40])
+        self.assertIsNone(s["swatches"]["sce"])
+        self.assertNotIn("sp-1(8:2)", cat["lookup"])          # 잉크 이름 풀이와는 따로
+        # 손으로 고친 파일이 틀렸으면 별색만 빠지고 잉크 목록은 그대로
+        broken = api.ink_catalog(dict(doc, spots=[{"name": "SP", "components": []}]))
+        self.assertEqual((broken["spots"], len(broken["inks"])), ([], 3))
+
+    def test_preview_splits_spot_into_components(self):
+        doc = synth.library()
+        doc["spots"] = [{"name": "SP-1(8:2)", "components": [{"ink": "CL", "parts": 80}, {"ink": "YE", "parts": 20}]}]
+        doc = api.validate(doc)
+        lib = model.Library(doc)
+        body = {"recipe": recipe({"sp-1(8:2)": 10, "YE": 3}), "substrate": "C 1000", "tone": 70}
+        before = json.dumps(body, sort_keys=True)
+        out = api.recipe_preview(lib, doc, body, "sci")
+        direct = api.recipe_preview(lib, doc, dict(body, recipe=recipe({"CL": 8, "YE": 5})), "sci")
+        self.assertEqual(out["average"]["lab"], direct["average"]["lab"])
+        self.assertEqual(sorted((i["name"], round(i["g"], 6)) for i in out["ingredients"]), [("CL", 8.0), ("YE", 5.0)])
+        self.assertTrue(any("별색 SP-1(8:2) 10g" in w and "80 : 20" in w for w in out["warnings"]), out["warnings"])
+        self.assertFalse(any("합산했습니다" in w for w in out["warnings"]))     # 별색 재료와 같은 잉크를 더한 것은 별칭 합산이 아니다
+        self.assertEqual(json.dumps(body, sort_keys=True), before)
+        # 재료가 미등록이면 계산하지 못한다고 그 이름으로 알린다
+        doc2 = api.validate(dict(doc, spots=[{"name": "SP-2", "components": [{"ink": "CL", "parts": 1}, {"ink": "NEW", "parts": 1}]}]))
+        with self.assertRaisesRegex(model.ModelError, "NEW"):
+            api.recipe_preview(model.Library(doc2), doc2, dict(body, recipe=recipe({"SP-2": 10})), "sci")
+
+    def test_save_roundtrip_keeps_spots(self):
+        with tempfile.TemporaryDirectory() as root:
+            backup = os.path.join(root, "backup")
+            status, _ = api.save_library(root, backup, self.doc({"name": "SP-1", "components": self.OK}), "")
+            self.assertEqual(status, 200)
+            loaded = api.load_library(root)
+            self.assertEqual(loaded["spots"][0]["components"][0], {"ink": "800CL", "parts": 80.0})
+            # 컬러연구소 화면처럼 문서 전체를 고쳐 보내도 별색은 남는다
+            loaded["inks"][1]["vendor"] = "데모잉크 A"
+            rev = loaded.pop("updatedAt")
+            status, _ = api.save_library(root, backup, loaded, rev)
+            self.assertEqual(status, 200)
+            self.assertEqual(api.load_library(root)["spots"][0]["name"], "SP-1")
+
+    def test_demo_library_spots(self):
+        """데모 라이브러리 — 지어낸 별색 둘(하나는 합성 측정색). 테스트용 합성 라이브러리에는 없다."""
+        spots = {s["name"]: s for s in api.ink_catalog(api.validate(synth.demo_library()))["spots"]}
+        self.assertEqual(set(spots), {"DEMO-S1(8:2)", "DEMO-S2(동량)"})
+        self.assertEqual([(c["ink"], c["pct"]) for c in spots["DEMO-S1(8:2)"]["components"]], [("CL", 80.0), ("YE", 20.0)])
+        self.assertIsNone(spots["DEMO-S1(8:2)"]["swatches"]["sci"])
+        self.assertIsNotNone(spots["DEMO-S2(동량)"]["swatches"]["sci"])
+        self.assertNotIn("spots", synth.library())
+
+
 class ColorMathTests(unittest.TestCase):
     def test_ciede2000_sharma_pairs(self):
         pairs = [((50, 2.6772, -79.7751), (50, 0, -82.7485), 2.0425),

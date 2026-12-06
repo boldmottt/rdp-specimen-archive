@@ -779,6 +779,26 @@
     }).join("");
   }
 
+  // 별색 — 여러 잉크를 미리 섞어 만든 잉크(재료 비율). 등록 · 수정은 아카이브 배합 탭 [별색 마스터]에서 하고 여기서는 보기만 한다
+  function spotsCard(L) {
+    const spots = L.spots || [];
+    if (!spots.length) return "";
+    const n = (x) => String(Math.round(Number(x) * 100) / 100);
+    return `<div class="cl-card" id="lib-spots"><h3>별색 <small>${spots.length}개 · 여러 잉크를 미리 섞어 만든 잉크</small></h3>
+      <div class="cl-scroll"><table class="cl-table lib"><thead><tr><th>별색</th><th>재료 비율</th><th>색 SCI L a b</th><th>메모</th></tr></thead><tbody>
+      ${spots.map((s) => {
+        const comps = s.components || [];
+        const tot = comps.reduce((a, c) => a + Number(c.parts || 0), 0);
+        const sci = s.color && s.color.sci;
+        return `<tr><td><b>${esc(s.name)}</b></td>
+          <td>${comps.map((c) => `${esc(c.ink)} ${esc(n(c.parts))}${tot ? ` <small>(${esc((Number(c.parts) / tot * 100).toFixed(1))}%)</small>` : ""}`).join(" : ")}</td>
+          <td>${sci ? esc(sci.map((x) => Number(x).toFixed(1)).join(" ")) : "—"}</td><td>${esc(s.note || "")}</td></tr>`;
+      }).join("")}
+      </tbody></table></div>
+      <p class="cl-note">등록 · 수정은 아카이브 배합 탭의 <b>별색 마스터</b>에서 해요. 배합 예상색은 별색을 이 비율대로 재료 잉크로 나눠 계산합니다.
+        별색 이름은 잉크 이름 · 약칭 · 별칭과 겹칠 수 없어요 — 잉크를 고치다 겹치면 저장할 때 알려 줍니다.</p></div>`;
+  }
+
   function viewLibrary() {
     const L = E();
     const cards = (L.settings && L.settings.cards) || {};
@@ -791,7 +811,7 @@
         <button class="cl-btn ghost" id="export">JSON 내보내기</button>
         <label class="cl-btn ghost">JSON 가져오기<input type="file" id="import" accept=".json,application/json" hidden></label>
       </div>
-      <nav class="cl-subnav" aria-label="라이브러리 구역">${[["lib-inks", `잉크 ${(L.inks || []).length}`], ["lib-subs", `도장 시편 ${(L.substrates || []).length}`], ["lib-plates", `동판 ${(L.plates || []).length}`],
+      <nav class="cl-subnav" aria-label="라이브러리 구역">${[["lib-inks", `잉크 ${(L.inks || []).length}`], ...((L.spots || []).length ? [["lib-spots", `별색 ${L.spots.length}`]] : []), ["lib-subs", `도장 시편 ${(L.substrates || []).length}`], ["lib-plates", `동판 ${(L.plates || []).length}`],
         ["profile", `보정 프로필 ${(((S.info || {}).profile || {}).runs || []).length}`], ["transfers", `전사 시료 ${(L.transfers || []).length}`], ["lib-settings", "계산 설정 · 허용 기준"]]
         .map(([id, t]) => `<button type="button" class="cl-chip" data-goto="${id}">${esc(t)}</button>`).join("")}
         <span class="cl-note">Ctrl+S 저장</span></nav></div>
@@ -840,7 +860,7 @@
       <button class="cl-btn ghost" id="add-ink">+ 잉크</button>
       <p class="cl-note"><b>업체</b>를 적으면 아카이브 배합 탭의 잉크 태그가 업체별로 묶입니다. <b>종류</b>가 신나 · 경화제면 늘 투명(색값 없음)으로 계산하고, 배합 잉크 칩 · 추천에는 나오지 않습니다.</p>
       <p class="cl-note">저장하면 아카이브와 컬러연구소가 같은 별칭을 사용합니다. 대소문자·앞뒤 공백은 무시하며, 같은 제품의 정식명과 별칭 중량은 합산합니다. 다른 제품과 이름·별칭·DB 연결은 중복할 수 없습니다. 기존 정식명 변경 대신 약칭을 지정하세요. DB 연결은 제품을 확인한 뒤 지정하며 과거 DB 행은 자동 변경하지 않습니다.</p></div>
-
+    ${spotsCard(L)}
     <div class="cl-card" id="lib-subs"><h3>도장 시편 (바탕) <small>${(L.substrates || []).length}개</small></h3>
       <div class="cl-scroll"><table class="cl-table lib"><thead><tr><th>컬러코드</th><th>도장처</th><th>표면</th><th>종류</th><th>광택 GU</th><th>설명</th><th>도장일</th><th>측정일</th><th>SCI · SCE · 분광</th><th></th></tr></thead><tbody>
       ${(L.substrates || []).map((s, i) => `<tr>
