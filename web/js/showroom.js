@@ -46,7 +46,7 @@ export function paintShowSeg() {
 /* ---------------- 도구 줄 ---------------- */
 export const showHintHTML = () => `<span class="sh-hint">묶음에 마우스를 올리면 컬러가 펼쳐져요 · 칩을 누르면 집어 들어요</span>`;
 export function showToolsHTML() {
-  return `<label class="sh-group">묶기 <select id="sh-group"><option value="">없음</option>${GROUPS.map((g) =>
+  return `<label class="sh-group">묶기 <select id="sh-group"><option value="">없음</option>${GROUPS.filter((g) => !g.internal || SHOW.group === g.key).map((g) =>
       `<option value="${g.key}"${SHOW.group === g.key ? " selected" : ""}>${esc(g.label)}</option>`).join("")}</select></label>
     <div class="sh-tone" role="radiogroup" aria-label="테이블 색"><span>테이블</span>${TONES.map(([k, l, c]) =>
       `<button type="button" role="radio" aria-checked="${SHOW.tone === k}" class="${SHOW.tone === k ? "on" : ""}" data-tone="${k}" title="테이블 ${l} — 색은 주변 밝기에 따라 달라 보여요" aria-label="테이블 ${l}" style="background:${c}"></button>`).join("")}</div>

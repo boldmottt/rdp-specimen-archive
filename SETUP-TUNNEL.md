@@ -114,7 +114,9 @@ python3 setup_tunnel.py rdp.내도메인.com me@nifco.co.kr 내팀이름
 (선택) Access 애플리케이션의 **AUD 태그**를 `"cfAccessAud"`에 넣으면 다른 Access 앱의 토큰도 거절합니다.
 `config.json`이 깨져서 읽히지 않으면 서버는 외부 접속을 모두 거절한 채로 시작합니다(localhost만 허용).
 
-`cfAccessEmail`을 넣으면 **그 이메일 토큰만** 통과합니다(다른 사람 초대 시 비우거나 추가).
+`cfAccessEmail`을 넣으면 **그 이메일 토큰만** 통과합니다. 동료를 초대할 때는 비우거나(Access 정책만으로 거르기),
+쉼표로 여러 개(`"a@example.com, b@example.com"`) 또는 목록(`["a@example.com", "b@example.com"]`)으로 적으세요.
+`config.json`의 `users`에 이메일을 적은 사람도 함께 통과하고, 화면에 그 이름이 붙습니다 — [README의 같이 쓰기](README.md#같이-쓰기-사람-구분).
 
 ---
 

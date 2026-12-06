@@ -3,6 +3,7 @@
 저장하는 것은 측색 라이브러리 하나뿐이다: <dataRoot>/_lab/library.json
 아카이브 시편 · 작업일지 · rdp.db는 읽기만 한다.
 """
+import contextvars
 import json
 import math
 import os
@@ -411,11 +412,19 @@ def transfer_sample(t, mode):
     return s
 
 
+# 이 요청을 보낸 사람 — 서버가 정해 handle() 에 넘긴다(ctx['who']). 라이브러리를 저장한 사람으로 적는다.
+#   저장 길(직접 저장 · 보정 프로필 적용 · 되돌리기)이 여러 갈래라 인자로 넘기는 대신 요청 하나 동안만 둔다.
+_WHO = contextvars.ContextVar("colorlab_who", default="")
+
+
 def save_library(data_root, backup_dir, doc, base_rev):
     with _guard:
         cur = load_library(data_root)
+        me = _WHO.get()
         if (cur.get("updatedAt") or "") != (base_rev or ""):
-            return 409, {"ok": False, "conflict": True, "message": "다른 곳에서 먼저 저장되었습니다", "current": cur}
+            by = cur.get("updatedBy") if isinstance(cur.get("updatedBy"), str) else ""
+            msg = f"{by}님이 먼저 저장했습니다" if by and by != me else "다른 곳에서 먼저 저장되었습니다"
+            return 409, {"ok": False, "conflict": True, "message": msg, "by": by, "current": cur}
         clean = validate(doc)
         fixed = _requalify(clean, cur)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
@@ -424,6 +433,8 @@ def save_library(data_root, backup_dir, doc, base_rev):
             with open(p, "rb") as f:
                 _atomic_write(os.path.join(backup_dir, f"lab-library.{stamp}.json"), f.read())
         clean["updatedAt"] = datetime.now().isoformat(timespec="microseconds")
+        if me:
+            clean["updatedBy"] = me      # 마지막으로 저장한 사람 (모르면 적지 않는다 — 앞사람 이름이 남지 않게)
         _atomic_write(p, json.dumps(clean, ensure_ascii=False, indent=2).encode("utf-8"))
         return 200, {"ok": True, "savedAt": clean["updatedAt"], "requalified": fixed}
 
@@ -980,8 +991,12 @@ def handle(method, path, query, body, ctx):
         obs = (load_library(ctx["data"]).get("settings") or {}).get("observer") or "2"
     except (OSError, ValueError, AttributeError):
         obs = "2"
-    with cm.use_observer(obs):
-        return _handle(method, path, query, body, ctx)
+    tok = _WHO.set(str(ctx.get("who") or ""))
+    try:
+        with cm.use_observer(obs):
+            return _handle(method, path, query, body, ctx)
+    finally:
+        _WHO.reset(tok)
 
 
 def _handle(method, path, query, body, ctx):

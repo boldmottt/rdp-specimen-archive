@@ -10,7 +10,7 @@
  * 되돌리기: 이 파일을 지우고 catalog.js 의 선택 관련 3줄(체크박스·선택 바·bindPicks)을 빼면 원상복구.
  * 데이터는 PUT 저장이라 서버 _backup 에 이전 파일이 남는다(자동 백업).
  */
-import { $, App, apiPut, byId, clone, deriveId, esc, markSaved, remapPid, revOf, toast } from "./core.js";
+import { $, App, apiPut, byId, clone, conflictText, deriveId, esc, markSaved, remapPid, revOf, toast } from "./core.js";
 import { applySpec, BULK_HINT, csvRows, csvText, scopeVids } from "./bulk-rules.js";
 import { workOf } from "./work.js";
 import { statusChoices } from "./table-rules.js";
@@ -181,7 +181,7 @@ export function openBulkDialog(rerender, hitsOf) {
         ok++;
       } catch (e) {
         failedPids.push(p.id);
-        fails.push(`${p.pattern.code}: ${e.status === 409 ? "다른 곳에서 먼저 저장됨 — 새로고침 후 다시" : e.message}`);
+        fails.push(`${p.pattern.code}: ${e.status === 409 ? conflictText(e) + " — 새로고침 후 다시" : e.message}`);
       }
     }
     dlg.close();

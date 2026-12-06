@@ -1,5 +1,6 @@
 /* RDP 시편 아카이브 — 공통 유틸 · 앱 상태 · 서버 API · 데이터 헬퍼 */
 import { createUiSync, lostFolders, adoptMessage } from "./ui-sync.js";
+import { keepDraft } from "./people-rules.js";
 
 export const $ = (s, r) => (r || document).querySelector(s);
 export const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -22,6 +23,11 @@ export const clone = (o) => JSON.parse(JSON.stringify(o));
 
 export const RESULT_LABEL = { ok: "합격", warn: "조정", ng: "NG", plan: "예정", "": "—" };
 
+// 제안서 초안의 처음 값 — 다른 사람의 초안을 비울 때도 쓴다
+function propDefaults() {
+  return { title: "RDP 패턴 제안", client: "", date: "", by: "", comments: {}, showMix: false, showComments: false, note: "", inkTags: [] };
+}
+
 export const App = {
   patterns: [],
   inkCatalog: null, inkCatalogError: "",
@@ -34,7 +40,9 @@ export const App = {
   sel: new Set(),
   // 3단계: 색 정렬 기준색과 컬러별 ΔE
   refColor: null, colors: null, de: null,
-  prop: { title: "RDP 패턴 제안", client: "", date: "", by: "", comments: {}, showMix: false, showComments: false, note: "", inkTags: [] },
+  prop: propDefaults(),
+  // 지금 사람 — GET /api/me ({name, via, locked, users, known, here, protected}). 못 물으면 null (이름 기능 없이 예전처럼)
+  me: null,
   edit: null,
   meeting: false,
   view: "catalog",
@@ -47,6 +55,7 @@ const LS_CART = "rdp2-cart";
 const LS_PROP = "rdp2-prop";
 const LS_SMART = "rdp2-smart";
 const LS_SFREV = "rdp2-sfrev";
+const LS_WHO = "rdp2-who";        // 이 브라우저의 초안(LS_CART · LS_PROP) 주인 — 이름을 바꾸면 다른 사람 초안이 섞이지 않게
 
 export function loadLS() {
   try { App.cart = JSON.parse(localStorage.getItem(LS_CART)) || []; } catch (e) { App.cart = []; }
@@ -54,6 +63,34 @@ export function loadLS() {
   try { App.meeting = !!JSON.parse(localStorage.getItem("rdp2-meeting") || "false"); } catch (e) {}
   try { App.smartFolders = JSON.parse(localStorage.getItem(LS_SMART)) || []; } catch (e) { App.smartFolders = []; }
   try { App.sfRev = Number(localStorage.getItem(LS_SFREV) || 0) || 0; } catch (e) { App.sfRev = 0; }
+}
+
+/**
+ * 이 브라우저에 남은 제안서 초안의 주인 확인 (부팅 때 GET /api/ui 보다 먼저).
+ *   주인이 없거나(예전 초안 · 이름 없이 쓰던 것) 같은 사람이면 이어 쓰고, 다른 사람 것이면 비운다 —
+ *   그 사람 몫은 서버에 따로 저장돼 있다. 비운 것은 서버로 보내지 않는다(곧 서버의 내 초안을 받는다).
+ */
+export function claimDraft(me) {
+  let owner = null;
+  try { owner = localStorage.getItem(LS_WHO); } catch (e) {}
+  if (!keepDraft(owner, me)) {
+    App.cart = [];
+    Object.keys(App.prop).forEach((k) => delete App.prop[k]);
+    Object.assign(App.prop, propDefaults());
+    try {
+      localStorage.setItem(LS_CART, "[]");
+      localStorage.setItem(LS_PROP, JSON.stringify(App.prop));
+    } catch (e) {}
+  }
+  try { localStorage.setItem(LS_WHO, me || ""); } catch (e) {}
+}
+
+/** 초안을 이 브라우저에만 적는다(서버로는 안 보낸다 — 서버에서 받은 것을 그대로 다시 올리지 않게) */
+export function writeLocalDraft() {
+  try {
+    localStorage.setItem(LS_CART, JSON.stringify(App.cart));
+    localStorage.setItem(LS_PROP, JSON.stringify(App.prop));
+  } catch (e) {}
 }
 
 let uiTimer = null;
@@ -64,7 +101,13 @@ export function saveLS() {
   try { localStorage.setItem(LS_SMART, JSON.stringify(App.smartFolders)); } catch (e) {}
   try { localStorage.setItem(LS_SFREV, String(App.sfRev || 0)); } catch (e) {}
   clearTimeout(uiTimer);
-  uiTimer = setTimeout(pushUiState, 400);
+  uiTimer = setTimeout(() => { uiTimer = null; pushUiState(); }, 400);
+}
+
+/** 기다리던 저장을 지금 보내고 끝날 때까지 기다린다 — 이름을 바꾸기 전에(내 초안이 바뀐 이름 몫으로 저장되지 않게) */
+export async function flushUiState() {
+  if (uiTimer) { clearTimeout(uiTimer); uiTimer = null; await uiSync.push(); }
+  for (let i = 0; i < 40 && uiSync.isInflight(); i++) await new Promise((r) => setTimeout(r, 50));
 }
 
 /* ---------- 화면 상태 저장 큐 ----------
@@ -362,13 +405,26 @@ export function normalizeDoc(p) {
   });
   return p;
 }
-// 서버가 정한 값(저장 시각 · rev · 만든 날)을 화면 사본에 — 만든 날은 새 시편이면 서버가 찍는다(목차 '이번 달 추가')
+// 서버가 정한 값(저장 시각 · rev · 만든 날 · 누가)을 화면 사본에 — 만든 날은 새 시편이면 서버가 찍는다(목차 '이번 달 추가')
+//   이름은 서버가 정한다(화면이 보낸 값은 무시) — 빈 값이면 지운다(이름 없이 저장한 것)
+const setName = (o, k, x) => { if (typeof x === "string" && x.trim()) o[k] = x.trim(); else delete o[k]; };
 export const markSaved = (doc, r) => {
   if (r.savedAt) doc.updatedAt = r.savedAt;
   if (r.rev) doc.rev = r.rev;
   if (r.createdAt) doc.createdAt = r.createdAt;
+  if ("createdBy" in r) setName(doc, "createdBy", r.createdBy);
+  if ("updatedBy" in r) setName(doc, "updatedBy", r.updatedBy);
+  if (r.varBy && typeof r.varBy === "object") {
+    (doc.variations || []).forEach((v) => { if (v && v.id != null && String(v.id) in r.varBy) setName(v, "createdBy", r.varBy[String(v.id)]); });
+  }
   return normalizeDoc(doc);
 };
+/** 409(먼저 저장됨)를 일으킨 사람 — 서버가 알려 준 이름이 내가 아니면 그 이름, 아니면 '' (같은 사람의 다른 탭 · 모름) */
+export function firstSaver(e) {
+  const by = e && e.payload && typeof e.payload.by === "string" ? e.payload.by.trim() : "";
+  return by && by !== ((App.me && App.me.name) || "") ? by : "";
+}
+export const conflictText = (e) => { const by = firstSaver(e); return by ? `${by}님이 먼저 저장했어요` : "다른 곳에서 먼저 저장됐어요"; };
 /**
  * 저장이 409(다른 곳에서 먼저 저장)로 막혔을 때 서버가 함께 보낸 최신본으로 화면 사본을 바꾼다.
  * 안 바꾸면 화면이 옛 버전을 들고 있어 새로고침 전까지 같은 시편 저장이 계속 409 가 났다.

@@ -116,7 +116,9 @@ export function historyRows(items, current) {
     // 바로 다음(더 최근) 상태: 앞쪽에서 읽을 수 있는 가장 가까운 백업, 없으면 지금 문서
     let after = current;
     for (let j = i - 1; j >= 0; j--) if (items[j] && items[j].doc) { after = items[j].doc; break; }
-    rows.push({ stamp: it.stamp, before: it.doc, after, savedAt: (after && after.updatedAt) || "",
+    // 저장한 사람 = 그 저장이 만든 상태(after)에 서버가 적은 updatedBy (모르면 '')
+    const savedBy = after && typeof after.updatedBy === "string" ? after.updatedBy.trim() : "";
+    rows.push({ stamp: it.stamp, before: it.doc, after, savedAt: (after && after.updatedAt) || "", savedBy,
       changes: docChanges(it.doc, after), missingImages: it.missingImages || [] });
   });
   return rows;

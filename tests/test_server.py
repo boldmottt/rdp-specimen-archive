@@ -1564,9 +1564,9 @@ class UiStateTests(Base):
         import threading
         orig = server.merge_ui_state
 
-        def slow_merge(cur, body):
+        def slow_merge(cur, body, *args):
             time.sleep(0.15)               # 읽은 뒤 쓰기 전에 다른 요청이 들어올 틈을 넓힌다
-            return orig(cur, body)
+            return orig(cur, body, *args)
 
         with mock.patch.object(server, "merge_ui_state", slow_merge):
             a = threading.Thread(target=self.req, args=("PUT", "/api/ui", {"smartFolders": self.SF, "smartFoldersRev": 0}))
@@ -2171,3 +2171,289 @@ class VehiclesTests(Base):
         bad = pattern("P-G50224F1", "P", "G50224F1", [{"id": "v01"}])
         bad["pattern"]["vehicles"] = [{"x": 1}]
         self.assertEqual(self.put("P-G50224F1", bad, create=True)[0], 400)
+
+
+def who(name):
+    """화면 위 '나' 칩에서 고른 이름 (쿠키)"""
+    return {"Cookie": "rdp_who=" + urllib.parse.quote(name, safe="")}
+
+
+class PeopleTests(Base):
+    """사용자 구분 — 누가 만들고 고쳤는지 · 사람마다 따로 쓰는 작성 중 제안서 · 확정한 사람 · 최근 활동."""
+
+    def setUp(self):
+        super().setUp()
+        server._LAST_EDIT.clear()
+
+    def req_h(self, method, path, body=None, headers=None):
+        """응답 머리글(Set-Cookie)까지 보는 요청"""
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {"Host": "localhost", "Content-Type": "application/json"}
+        h.update(headers or {})
+        c.request(method, path, body=json.dumps(body).encode() if body is not None else None, headers=h)
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        return r.status, json.loads(raw), r.getheader("Set-Cookie") or ""
+
+    def test_pick_name_sets_cookie(self):
+        st, me = self.req("GET", "/api/me")
+        self.assertEqual((st, me["name"], me["via"], me["locked"]), (200, "", "", False))
+        st, r, cookie = self.req_h("PUT", "/api/me", {"name": "  김  철수 "})
+        self.assertEqual((st, r["name"]), (200, "김 철수"))                       # 공백 정리
+        self.assertIn("rdp_who=%EA%B9%80%20%EC%B2%A0%EC%88%98;", cookie)
+        self.assertIn("HttpOnly", cookie)
+        st, me = self.req("GET", "/api/me", headers={"Cookie": cookie.split(";")[0]})
+        self.assertEqual((me["name"], me["via"]), ("김 철수", "pick"))
+        for bad in ('a"b', "x" * 31, "<b>", "탭\x01"):
+            self.assertEqual(self.req("PUT", "/api/me", {"name": bad})[0], 400, bad)
+        st, r, cookie = self.req_h("PUT", "/api/me", {"name": ""})                 # 이름 지우기
+        self.assertEqual((st, r["name"]), (200, ""))
+        self.assertIn("Max-Age=0", cookie)
+
+    def test_pattern_records_who_made_and_changed_it(self):
+        doc = pattern("P-W01", "P", "W01", [{"id": "v01", "colorCode": "K-1"}])
+        st, r = self.req("PUT", "/api/patterns/P-W01", doc, dict(who("가"), **{"X-Create": "1"}))
+        self.assertEqual(st, 200, r)
+        self.assertEqual((r["createdBy"], r["updatedBy"], r["varBy"]), ("가", "가", {"v01": "가"}))
+        d = self.read_pattern("P-W01")
+        self.assertEqual((d["createdBy"], d["updatedBy"], d["variations"][0]["createdBy"]), ("가", "가", "가"))
+        # 다른 사람이 컬러를 더하고, 보낸 값으로 만든 사람을 바꾸려 해도 서버가 정한다
+        d["createdBy"] = "가짜"
+        d["variations"][0]["createdBy"] = "가짜"
+        d["variations"].append({"id": "v02", "colorCode": "K-2", "createdBy": "가짜"})
+        st, r = self.req("PUT", "/api/patterns/P-W01", d, dict(who("나"), **{"X-Base-Rev": d["rev"]}))
+        self.assertEqual(st, 200, r)
+        d = self.read_pattern("P-W01")
+        self.assertEqual((d["createdBy"], d["updatedBy"]), ("가", "나"))
+        self.assertEqual([v["createdBy"] for v in d["variations"]], ["가", "나"])
+        # 이름을 안 정한 사람이 고치면 '마지막으로 고친 사람'은 지운다 (앞사람이 고친 것처럼 보이지 않게)
+        st, r = self.put("P-W01", d, rev=d["rev"])
+        self.assertEqual(st, 200, r)
+        d = self.read_pattern("P-W01")
+        self.assertNotIn("updatedBy", d)
+        self.assertEqual(d["createdBy"], "가")
+        # 이름을 바꿔도(시편 코드 변경) 처음 만든 사람은 그대로
+        d["pattern"]["code"] = "W02"
+        st, r = self.req("PUT", "/api/patterns/P-W02", d, dict(who("다"), **{"X-Base-Rev": d["rev"], "X-Rename-From": "P-W01"}))
+        self.assertEqual(st, 200, r)
+        d = self.read_pattern("P-W02")
+        self.assertEqual((d["createdBy"], d["updatedBy"]), ("가", "다"))
+        # 예전 시편(만든 사람 기록 없음)은 고친다고 만든 사람이 생기지 않는다
+        self.write_pattern(pattern("P-OLD", "P", "OLD", [{"id": "v01"}]))
+        st, r = self.req("PUT", "/api/patterns/P-OLD", self.read_pattern("P-OLD"),
+                         dict(who("가"), **{"X-Base-Rev": "2026-10-01T10:00:00"}))
+        self.assertEqual(st, 200, r)
+        d = self.read_pattern("P-OLD")
+        self.assertNotIn("createdBy", d)
+        self.assertNotIn("createdBy", d["variations"][0])
+        self.assertEqual(d["updatedBy"], "가")
+
+    def test_conflict_says_who_saved_first(self):
+        doc = pattern("P-W01", "P", "W01", [{"id": "v01"}])
+        st, r = self.req("PUT", "/api/patterns/P-W01", doc, dict(who("가"), **{"X-Create": "1"}))
+        rev1 = r["rev"]
+        st, r = self.req("PUT", "/api/patterns/P-W01", doc, dict(who("나"), **{"X-Base-Rev": rev1}))
+        self.assertEqual(st, 200, r)
+        st, r = self.req("PUT", "/api/patterns/P-W01", doc, dict(who("가"), **{"X-Base-Rev": rev1}))
+        self.assertEqual((st, r["by"], r["message"]), (409, "나", "나님이 먼저 저장했습니다"))
+        st, r = self.req("PUT", "/api/patterns/P-W01", doc, dict(who("나"), **{"X-Base-Rev": rev1}))
+        self.assertEqual((st, r["by"], r["message"]), (409, "", "다른 곳에서 먼저 저장되었습니다"))   # 내가 다른 창에서
+
+    def test_sync_from_db_records_who(self):
+        self.write_pattern(pattern("P-W01", "P", "W01", [{"id": "v01", "mixes": [mix("1도", "B1", "26_001")]}]))
+        self.db_insert("P", "W01", "1도", "B1", "26_001", bk=2.0)
+        st, r = self.req("POST", "/api/rdp/sync/P-W01", headers=who("가"))
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.read_pattern("P-W01")["updatedBy"], "가")
+
+    def test_drafts_are_per_person_and_saved_searches_shared(self):
+        sf = [{"id": "sf1", "name": "세미나", "q": "#세미나", "project": "all", "sort": "recent"}]
+        st, r = self.req("PUT", "/api/ui", {"cart": [{"pid": "A", "vid": "v01"}], "ts": 1, "prop": {"title": "가 제안"},
+                                            "smartFolders": sf, "smartFoldersRev": 0}, who("가"))
+        self.assertEqual(st, 200, r)
+        sf = [dict(sf[0], by="가")]                                              # 만든 사람은 서버가 적는다
+        self.assertEqual((r["who"], r["state"]["cart"], r["state"]["smartFolders"]), ("가", [{"pid": "A", "vid": "v01"}], sf))
+        self.assertNotIn("byUser", r["state"])                                   # 다른 사람 칸은 보내지 않는다
+        self.req("PUT", "/api/ui", {"cart": [{"pid": "B", "vid": "v01"}], "ts": 2}, who("나"))
+        self.req("PUT", "/api/ui", {"cart": [{"pid": "C", "vid": "v01"}], "ts": 3})   # 이름 없음 = 예전 칸
+        get = lambda h=None: self.req("GET", "/api/ui", headers=h)[1]["state"]   # noqa: E731
+        self.assertEqual(get(who("가"))["cart"], [{"pid": "A", "vid": "v01"}])
+        self.assertEqual(get(who("가"))["prop"], {"title": "가 제안"})
+        self.assertEqual(get(who("나"))["cart"], [{"pid": "B", "vid": "v01"}])
+        self.assertNotIn("prop", get(who("나")))
+        self.assertEqual(get()["cart"], [{"pid": "C", "vid": "v01"}])
+        self.assertEqual(get(who("나"))["smartFolders"], sf)                     # 저장된 검색은 같이
+        self.assertEqual(get(who("새사람")), {"smartFolders": sf, "smartFoldersRev": 1})   # 처음 온 사람은 빈 제안서
+        st, me = self.req("GET", "/api/me", headers=who("가"))
+        self.assertEqual(me["known"][:2], ["나", "가"])                         # 최근 순
+
+    def test_saved_search_records_who_made_it(self):
+        old = {"id": "sf0", "name": "예전 것", "q": "#예전", "project": "all", "sort": "recent"}
+        self.req("PUT", "/api/ui", {"smartFolders": [old], "smartFoldersRev": 0})          # 이름 없이 만든 것
+        mk = lambda i, name, **kw: dict({"id": i, "name": name, "q": "#" + name, "project": "all", "sort": "recent"}, **kw)  # noqa: E731
+        st, r = self.req("PUT", "/api/ui", {"smartFolders": [old, mk("sf1", "가 검색")], "smartFoldersRev": 1}, who("가"))
+        self.assertEqual(st, 200, r)
+        by = lambda r: [(f["id"], f.get("by")) for f in r["state"]["smartFolders"]]  # noqa: E731
+        self.assertEqual(by(r), [("sf0", None), ("sf1", "가")])                  # 예전 것은 그대로 · 새것만 지금 사람
+        # 나가 '가 검색' 이름을 바꾸고(보낸 by 는 무시) 새 검색을 만든다(by 를 꾸며 보내도 지금 사람)
+        st, r = self.req("PUT", "/api/ui", {"smartFolders": [mk("sf0", "예전 것", by="나"), mk("sf1", "가 검색 2", by="나"),
+                                                             mk("sf2", "나 검색", by="가짜")], "smartFoldersRev": 2}, who("나"))
+        self.assertEqual(st, 200, r)
+        self.assertEqual(by(r), [("sf0", None), ("sf1", "가"), ("sf2", "나")])
+        st, r = self.req("PUT", "/api/ui", {"smartFolders": r["state"]["smartFolders"] + [mk("sf3", "이름 없음", by="가")],
+                                            "smartFoldersRev": 3})
+        self.assertEqual(by(r)[-1], ("sf3", None))                               # 이름 없는 사람이 만들면 없음
+
+    def test_proposal_and_feedback_record_who(self):
+        self.write_pattern(pattern("P-W01", "P", "W01", [{"id": "v01", "images": ["v01.jpg"]}]))
+        self.add_image("P-W01", "v01.jpg")
+        doc = {"slug": "s1", "docNo": "N-01", "rev": "0", "title": "T", "_snapshot": {"createdBy": "가짜"},
+               "items": [{"pattern": {"id": "P-W01", "code": "W01"}, "variations": [{"id": "v01", "images": ["v01.jpg"]}]}]}
+        st, r = self.req("POST", "/api/proposals", doc, who("가"))
+        self.assertEqual(st, 200, r)
+        slug = r["slug"]
+        st, r = self.req("GET", "/api/proposals")
+        self.assertEqual(r["proposals"][0]["createdBy"], "가")
+        st, r = self.req("POST", f"/api/proposals/{slug}/feedback", {"key": "P-W01::v01", "status": "adopted"}, who("나"))
+        self.assertEqual((st, r["feedback"]["P-W01::v01"]["by"]), (200, "나"))
+        st, r = self.req("GET", "/api/proposals-for/P-W01")
+        self.assertEqual((r["items"][0]["by"], r["items"][0]["createdBy"]), ("나", "가"))
+        doc["docNo"] = "N-02"                                                    # 이름 없이 확정하면 비워 둔다
+        st, r = self.req("POST", "/api/proposals", doc)
+        self.assertNotIn("createdBy", self.req("GET", f"/api/proposals/{r['slug']}")[1]["proposal"]["_snapshot"])
+
+    def test_activity_log(self):
+        doc = pattern("P-W01", "P", "W01", [{"id": "v01"}])
+        st, r = self.req("PUT", "/api/patterns/P-W01", doc, dict(who("가"), **{"X-Create": "1"}))
+        for _ in range(2):                                                       # 연달아 고친 것은 한 줄
+            st, r = self.req("PUT", "/api/patterns/P-W01", doc, dict(who("가"), **{"X-Base-Rev": r["rev"]}))
+            self.assertEqual(st, 200, r)
+        st, r2 = self.req("PUT", "/api/patterns/P-W01", doc, dict(who("나"), **{"X-Base-Rev": r["rev"]}))
+        self.assertEqual(st, 200, r2)
+        st, r3 = self.req("DELETE", "/api/patterns/P-W01", headers=dict(who("다"), **{"X-Base-Rev": r2["rev"]}))
+        self.assertEqual(st, 200, r3)
+        st, a = self.req("GET", "/api/activity")
+        self.assertEqual([(x["who"], x["act"]) for x in a["items"]],
+                         [("다", "delete"), ("나", "edit"), ("가", "edit"), ("가", "create")])
+        self.assertEqual(a["items"][-1]["id"], "P-W01")
+        self.assertEqual(a["items"][-1]["text"], "P W01")
+        server.log_edit("가", "P-W01", now=time.time() + server.EDIT_QUIET + 1)   # 조용한 시간이 지나면 새 줄
+        self.assertEqual(self.req("GET", "/api/activity")[1]["items"][0]["act"], "edit")
+
+    def test_activity_log_keeps_recent_lines(self):
+        with mock.patch.object(server, "ACTIVITY_MAX_BYTES", 400), mock.patch.object(server, "ACTIVITY_KEEP", 3):
+            for i in range(8):
+                server.log_activity("가", "create", f"P-{i}", "x" * 40)
+        items = server.read_activity()
+        self.assertLessEqual(len(items), 4)
+        self.assertEqual(items[0]["id"], "P-7")
+
+    def test_lab_library_records_who(self):
+        """컬러연구소 라이브러리(잉크 마스터 포함) — 저장한 사람 · 먼저 저장한 사람 안내 · 최근 활동"""
+        lib = server.lab_api.load_library(server.DATA)
+        st, r = self.req("PUT", "/api/lab/library", lib, dict(who("가"), **{"X-Base-Rev": lib.get("updatedAt", "")}))
+        self.assertEqual(st, 200, r)
+        cur = server.lab_api.load_library(server.DATA)
+        self.assertEqual(cur["updatedBy"], "가")
+        st, r = self.req("PUT", "/api/lab/library", lib, dict(who("나"), **{"X-Base-Rev": "2000-01-01T00:00:00"}))
+        self.assertEqual((st, r["by"], r["message"]), (409, "가", "가님이 먼저 저장했습니다"))
+        st, r = self.req("PUT", "/api/lab/library", lib, dict(who("가"), **{"X-Base-Rev": "2000-01-01T00:00:00"}))
+        self.assertEqual((st, r["message"]), (409, "다른 곳에서 먼저 저장되었습니다"))    # 같은 사람의 다른 탭
+        body = dict(cur, updatedBy="위조")                                      # 보낸 이름은 무시, 이름 없이 저장하면 지운다
+        st, r = self.req("PUT", "/api/lab/library", body, {"X-Base-Rev": cur["updatedAt"]})
+        self.assertEqual(st, 200, r)
+        self.assertNotIn("updatedBy", server.lab_api.load_library(server.DATA))
+        acts = [(x["who"], x["act"], x["id"]) for x in self.req("GET", "/api/activity")[1]["items"]]
+        self.assertEqual(acts, [("", "lab", "lab"), ("가", "lab", "lab")])
+
+    def test_users_config(self):
+        server.CFG["users"] = ["가", {"name": " 나 ", "email": "NA@X.COM", "pin": "1234"}, {"name": "가"}, {"name": 'x"'}, 3,
+                               {"name": "다", "pin": "1234"}, {"name": "라", "pin": "77"}]
+        self.assertEqual([u["name"] for u in server.cfg_users()], ["가", "나", "다", "라"])
+        self.assertEqual(server.user_by_email("na@x.com"), "나")
+        self.assertEqual(server.protected_names(), {"나", "다", "라"})
+        warns = " / ".join(server.users_warnings())
+        self.assertIn("나 · 다의 PIN이 같아서", warns)
+        self.assertIn("라의 PIN이 너무 짧아요", warns)
+        server.CFG["lanPin"] = "77"
+        self.assertEqual(server.lan_users(), [("나", "1234"), ("다", "1234")])   # 공용 PIN과 같은 PIN은 공용
+        self.assertIn("라의 PIN이 공용 lanPin과 같아서", " / ".join(server.users_warnings()))
+        # 터널 이메일: cfAccessEmail 을 적었을 때만 거르고, 그때 users 이메일도 받는다
+        self.assertEqual(server.access_emails(), set())
+        server.CFG["cfAccessEmail"] = "Me@x.com, you@x.com"
+        self.assertEqual(server.access_emails(), {"me@x.com", "you@x.com", "na@x.com"})
+        server.CFG["cfAccessEmail"] = ["me@x.com"]
+        self.assertEqual(server.access_emails(), {"me@x.com", "na@x.com"})
+
+
+class PeopleAccessTests(Base):
+    """터널(Access 이메일) · LAN 개인 PIN으로 들어온 사람은 이름이 저절로 정해지고 바꿀 수 없다."""
+
+    def setUp(self):
+        super().setUp()
+        server.CFG["users"] = [{"name": "김철수", "email": "kim@x.com", "pin": "1111"}, {"name": "이영희", "pin": "2222"}]
+
+    def test_tunnel_email_names_the_person(self):
+        server.CFG.update(requireCfAccess=True, cfAccessTeamDomain="myteam", allowHosts=["rdp.example.com"])
+        server.SAFE_HOSTS.add("rdp.example.com")
+        keys = mock.patch.object(server, "jwks_key", lambda team, kid: (N, E_) if (team, kid) == (TEAM, "k1") else None)
+        keys.start()
+        self.addCleanup(keys.stop)
+
+        def tok(email):
+            return {"Host": "rdp.example.com", "Cf-Ray": "abc", "Cf-Access-Jwt-Assertion": make_jwt(
+                {"iss": f"https://{TEAM}", "exp": time.time() + 600, "email": email, "aud": ["A"]})}
+
+        st, me = self.req("GET", "/api/me", headers=tok("KIM@x.com"))
+        self.assertEqual((st, me["name"], me["via"], me["locked"]), (200, "김철수", "tunnel", True))
+        st, me = self.req("GET", "/api/me", headers=dict(tok("park@x.com"), **who("김철수")))
+        self.assertEqual((me["name"], me["locked"]), ("park@x.com", True))      # 고른 이름보다 로그인 이메일
+        self.assertEqual(self.req("PUT", "/api/me", {"name": "아무개"}, tok("park@x.com"))[0], 409)
+        st, r = self.req("PUT", "/api/patterns/P-W01", pattern("P-W01", "P", "W01", [{"id": "v01"}]),
+                         dict(tok("kim@x.com"), **{"X-Create": "1"}))
+        self.assertEqual((st, r["createdBy"]), (200, "김철수"))
+        # cfAccessEmail 로 거르면 users 의 이메일도 함께 들어온다 (동료를 users 에 넣으면 끝)
+        server.CFG["cfAccessEmail"] = "me@x.com"
+        self.assertEqual(self.req("GET", "/api/patterns", headers=tok("kim@x.com"))[0], 200)
+        self.assertEqual(self.req("GET", "/api/patterns", headers=tok("me@x.com"))[0], 200)
+        self.assertEqual(self.req("GET", "/api/patterns", headers=tok("park@x.com"))[0], 403)
+
+    def test_lan_personal_pin(self):
+        lan = [mock.patch.object(server, "LAN_MODE", True), mock.patch.object(server, "is_loopback", lambda ip: False),
+               mock.patch.object(server, "_LAN_KEY", b"k" * 32),
+               mock.patch.object(server.Handler, "_is_local_direct", lambda self: False)]
+        for x in lan:
+            x.start()
+            self.addCleanup(x.stop)
+        server._LAN_FAILS.clear()
+
+        def login(pin):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            c.request("POST", "/lan-login", body=urllib.parse.urlencode({"pin": pin, "next": "/"}),
+                      headers={"Host": "localhost", "Content-Type": "application/x-www-form-urlencoded"})
+            r = c.getresponse()
+            r.read()
+            c.close()
+            return r.status, (r.getheader("Set-Cookie") or "").split(";")[0]
+
+        self.assertEqual(self.req("GET", "/api/patterns")[0], 401)               # 공용 PIN이 없어도 개인 PIN이 있으면 막힌다
+        st, kim = login("1111")
+        self.assertEqual(st, 303)
+        st, me = self.req("GET", "/api/me", headers={"Cookie": kim})
+        self.assertEqual((st, me["name"], me["via"], me["locked"]), (200, "김철수", "pin", True))
+        self.assertEqual(self.req("PUT", "/api/me", {"name": "아무개"}, {"Cookie": kim})[0], 409)
+        server.CFG["lanPin"] = "9999"
+        st, shared = login("9999")
+        st, me = self.req("GET", "/api/me", headers={"Cookie": shared})
+        self.assertEqual((me["name"], me["locked"]), ("", False))                # 공용 PIN = 이름은 직접 고른다
+        st, me = self.req("GET", "/api/me", headers={"Cookie": shared + "; " + who("박민수")["Cookie"]})
+        self.assertEqual(me["name"], "박민수")
+        st, me = self.req("GET", "/api/me", headers={"Cookie": shared + "; " + who("이영희")["Cookie"]})
+        self.assertEqual(me["name"], "")                                         # 개인 PIN 쓰는 사람 이름은 못 고른다
+        self.assertEqual(self.req("PUT", "/api/me", {"name": "이영희"}, {"Cookie": shared})[0], 403)
+        st, lee = login("2222")
+        server.CFG["users"][0]["pin"] = "1212"                                   # 김철수 PIN만 바꾸면
+        self.assertEqual(self.req("GET", "/api/me", headers={"Cookie": kim})[0], 401)
+        self.assertEqual(self.req("GET", "/api/me", headers={"Cookie": lee})[1]["name"], "이영희")
+

@@ -1247,7 +1247,8 @@
       render();
     } catch (e) {
       if (e.status === 409) {
-        if (confirm("다른 곳에서 먼저 저장했습니다. 그 내용을 불러올까요? (지금 화면의 변경은 사라집니다)")) { await loadLibrary(); render(); }
+        // 누가 먼저 저장했는지는 서버가 알려 준다('OO님이 먼저 저장했습니다' · 모르면 '다른 곳에서 …')
+        if (confirm(`${e.message || "다른 곳에서 먼저 저장했습니다"}. 그 내용을 불러올까요? (지금 화면의 변경은 사라집니다)`)) { await loadLibrary(); render(); }
       } else toast(e.message, true);
     }
   }

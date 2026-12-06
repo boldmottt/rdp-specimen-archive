@@ -12,6 +12,7 @@
   "worklogDir": "~/MySecondBrain/Areas/NIFCO/작업일지",
   "lan": false,
   "lanPin": "",
+  "users": [],
   "backupKeepDays": null,
   "trashKeepDays": null
 }

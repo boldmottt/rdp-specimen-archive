@@ -28,6 +28,7 @@
 import { workOf } from "./work.js";
 import { layersOf } from "./facets.js";
 import { devInfo } from "./report-rules.js";
+import { addedBy, changedBy } from "./people-rules.js";
 
 /* 한글 접두 → 영문 키. '상태:보류'처럼 한글로 쓴 조건도 같은 뜻으로 읽는다(예전엔 status: 만 됐다) */
 const ALIAS = {
@@ -35,16 +36,21 @@ const ALIAS = {
   상태: "status", 고객: "client", 고객사: "client", 동판: "plate", 컬러: "color", 색: "color",
   장소: "place", 작업장소: "place", 차종: "project", 제안차종: "project",
   개발년도: "devyear", 개발: "devyear", 담당자: "developer", 도장: "coat", 도장컬러: "coat", 코드: "code", 계열: "code", 도수: "layers", 태그: "tag", 프로젝트: "project",
+  // 누가 — 추가한 사람(컬러 단위) · 마지막으로 저장한 사람(시편 단위). 값 '나' 는 지금 사람
+  추가: "by", 추가한사람: "by", 만든사람: "by", 작성자: "by", 등록자: "by", 고친사람: "editor", 수정한사람: "editor", 수정자: "editor",
 };
-const KEYED = new RegExp(`^(tag|project|plate|color|status|client|place|code|layers|has|date|updated|rating|flag|devyear|developer|coat|${Object.keys(ALIAS).join("|")}):([\\s\\S]*)$`, "i");
+const KEYED = new RegExp(`^(tag|project|plate|color|status|client|place|code|layers|has|date|updated|rating|flag|devyear|developer|coat|by|editor|${Object.keys(ALIAS).join("|")}):([\\s\\S]*)$`, "i");
 const low = (s) => String(s == null ? "" : s).toLowerCase().trim();
 
 /** 컬러(베리에이션) 단위로만 판정되는 문법 — 나머지(tag·project)는 시편 단위 */
-export const VAR_KEYS = new Set(["plate", "color", "status", "place", "layers", "has", "date", "rating", "flag", "coat"]);
+export const VAR_KEYS = new Set(["plate", "color", "status", "place", "layers", "has", "date", "rating", "flag", "coat", "by"]);
 
 /* 토큰 자르기. -제외 / #태그 / @프로젝트 / "따옴표" 를 붙여 쓸 수 있다.
-   raw 는 토큰을 다시 지울 때(칩 토글) 원문을 그대로 되살리기 위해 남긴다. */
-const TOK_RE = /(-?)([#@]?)([A-Za-z_]+:)?("[^"]*"|\S+)/g;
+   raw 는 토큰을 다시 지울 때(칩 토글) 원문을 그대로 되살리기 위해 남긴다.
+   접두는 영문 키(client:)와 한글 별칭(고객: · 추가:) — 그래야 추가:"홍 길동" 처럼 한글 접두 뒤 따옴표 값도 한 토큰이 된다.
+   별칭은 긴 것부터 맞춘다(추가한사람: 이 추가: 보다 먼저). */
+const ALIAS_RE = Object.keys(ALIAS).sort((a, b) => b.length - a.length).join("|");
+const TOK_RE = new RegExp(`(-?)([#@]?)([A-Za-z_]+:|(?:${ALIAS_RE}):)?("[^"]*"|\\S+)`, "g");
 export function tokenize(raw) {
   const s = String(raw == null ? "" : raw);
   const out = [];
@@ -69,18 +75,26 @@ export function tokenize(raw) {
 export function parseQuery(raw, opts) {
   const terms = [], notText = [], words = [];
   tokenize(raw).forEach((t) => {
-    let key = "", val = t.text;
-    const KNOWN = ["tag", "project", "plate", "color", "status", "client", "place", "code", "layers", "has", "date", "updated", "rating", "flag", "devyear", "developer", "coat"];
-    if (t.prefix && KNOWN.includes(t.prefix)) key = t.prefix;   // 아는 키일 때만 접두로 인정
-    else if (!t.prefix && !t.sigil && /^★/.test(t.text)) { key = "rating"; val = t.text.slice(1); }   // ★3 · ★3+
-    else if (t.sigil === "#") { key = "tag"; if (t.prefix) val = `${t.prefix}:${t.text}`; }   // #finish:matte 도 그룹 태그
-    else if (t.prefix) { val = `${t.prefix}:${t.text}`; }        // RAL:9005 같은 건 그냥 단어로
+    let key = "", val = t.text, prefix = t.prefix;
+    const KNOWN = ["tag", "project", "plate", "color", "status", "client", "place", "code", "layers", "has", "date", "updated", "rating", "flag", "devyear", "developer", "coat", "by", "editor"];
+    // 한글 별칭 접두 — # · @ 가 붙었으면 예전처럼 접두까지 값(#질감:우드 = 태그 그룹 · @차종:x = 프로젝트 이름)
+    if (prefix && ALIAS[prefix]) {
+      if (t.sigil) { val = `${prefix}:${t.text}`; prefix = ""; }
+      else key = ALIAS[prefix];
+    }
+    if (key) { /* 한글 별칭으로 정해졌다 */ }
+    else if (prefix && KNOWN.includes(prefix)) key = prefix;   // 아는 키일 때만 접두로 인정
+    else if (!prefix && !t.sigil && /^★/.test(val)) { key = "rating"; val = val.slice(1); }   // ★3 · ★3+
+    else if (t.sigil === "#") { key = "tag"; if (prefix) val = `${prefix}:${t.text}`; }   // #finish:matte 도 그룹 태그
+    else if (prefix) { val = `${prefix}:${t.text}`; }        // RAL:9005 같은 건 그냥 단어로
     else if (t.sigil === "@") key = "project";
     else {
-      const m = KEYED.exec(t.text);
+      const m = KEYED.exec(val);
       if (m) { key = ALIAS[m[1]] || m[1].toLowerCase(); val = m[2]; }
     }
     val = low(val);
+    // 추가:나 · 고친사람:me → 지금 사람 이름 (opts.me — 이름이 없으면 '나'라는 이름으로 찾는다 = 안 걸린다)
+    if ((key === "by" || key === "editor") && (val === "나" || val === "me")) val = low(opts && opts.me) || val;
     if (key && val) terms.push({ key, val, neg: t.neg });
     else if (t.neg) { if (val) notText.push(val); }
     else if (val) words.push(val);
@@ -146,6 +160,7 @@ function testVar(p, v, t) {
   if (t.key === "rating") return testRating(v.rating, t.val);
   if (t.key === "flag") return ["on", "있음", "1", "true", "y"].includes(t.val) ? !!v.flag : !v.flag;
   if (t.key === "coat") return (v.coating || []).some((c) => low(c && c.code) === t.val);   // 도장 컬러(도장 코드)
+  if (t.key === "by") return low(addedBy(p, v)) === t.val;      // 이 컬러를 추가한 사람(없으면 시편을 만든 사람)
   if (t.key === "color") return low(v.colorCode).includes(t.val) || low(v.colorName).includes(t.val);
   if (t.key === "status") return low(v.status) === t.val;
   // 작업장소는 컬러별 유효값(workOf)으로 판정 — 같은 패턴의 다른 컬러는 걸리지 않는다
@@ -194,6 +209,7 @@ function testPattern(p, t) {
   // 개발년도 — 패턴 코드(M-60213-F2 → 2026)에서, 안 되면 개발 시점(pattern.devDate)·가장 이른 작업일 (report-rules.js 와 같은 규칙)
   if (t.key === "devyear") return String(devInfo(p).year || "") === t.val.replace(/년$/, "");
   if (t.key === "developer") return low((p.pattern || {}).developer) === t.val;
+  if (t.key === "editor") return low(changedBy(p)) === t.val;   // 시편을 마지막으로 저장한 사람
   return true;
 }
 let Q_NOW;   // matchVars 호출 시 채운다(테스트가 now 를 넘길 수 있게)
@@ -280,6 +296,7 @@ export const QUERY_HELP =
   "고객사 client:현대자동차 · 계열 code:G · 작업장소 place:API · 도수 layers:2\n" +
   "있음 has:사진/배합/동판/메모/태그/상태/고객 · 날짜 date:2026-10 / date:>2026-09-01 · 수정:7 (7일 이내)\n" +
   "개발년도 개발년도:2026 · 담당자 담당자:이름 · 제안 차종 차종:HX5 · 도장 컬러 도장:C-1001\n" +
+  "추가한 사람 추가:이름 · 내가 추가한 것 추가:나 · 마지막에 저장한 사람 고친사람:이름\n" +
   "한글로도: 상태:보류 · 고객:가온 · 동판:26_015 · 컬러:블랙 · 장소:1공장 · 계열:G · 도수:2 · 태그:우드\n" +
   "별점 ★3 · ★3+ · rating:0(없음) · 깃발 flag:on/off\n" +
   "앞에 - 를 붙이면 제외 (예: #컬러세미나 -@MQ5) · 공백이 있는 태그는 #\"메탈 브라운\"";
