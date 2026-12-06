@@ -9,6 +9,7 @@
 import { $, $$, App, byId, esc, imgUrl, thumbUrl, toast, vName } from "./core.js";
 import { compareRows, toggleCompare, COMPARE_MAX } from "./compare-rules.js";
 import { workOf } from "./work.js";
+import { ART } from "./icons.js";
 import { inkOrder, inkShort } from "./detail.js";
 
 const LS = "rdp2-compare";
@@ -45,7 +46,7 @@ export function renderCompare() {
   const items = resolve();
   if (items.length !== compareList().length) saveCompare(items.map(({ p, v }) => ({ pid: p.id, vid: v.id })));   // 지워진 시편 정리
   if (!items.length) {
-    $("#view").innerHTML = `<div class="wrap"><div class="empty-state"><h2>비교할 컬러가 없습니다</h2>
+    $("#view").innerHTML = `<div class="wrap"><div class="empty-state">${ART.compareEmpty}<h2>비교할 컬러가 없습니다</h2>
       <p>시편 상세의 <b>[비교 +]</b> 또는 목차에서 카드를 체크한 뒤 선택 바의 <b>[나란히 비교]</b>로 담으세요 (최대 ${COMPARE_MAX}개).</p>
       <button class="btn-line" id="cmp-back">← 목차</button></div></div>`;
     $("#cmp-back").onclick = () => (location.hash = "");
@@ -72,7 +73,7 @@ export function renderCompare() {
         <tr class="cmp-photo"><th></th>${items.map(({ p, v }) => `<td>
             <a href="#/p/${encodeURIComponent(p.id)}/${encodeURIComponent(v.id)}" title="상세 보기">${v.images && v.images[0]
               ? `<img src="${thumbUrl(p.id, v.images[0], 480)}" onerror="this.onerror=null;this.src='${imgUrl(p.id, v.images[0])}'" alt="${esc(p.pattern.code + " " + vName(v))}">`
-              : `<span class="cmp-noimg">IMAGE N/A</span>`}</a>
+              : `<span class="cmp-noimg no-photo" role="img" aria-label="사진 없음">${ART.noPhoto}</span>`}</a>
             <div class="cmp-name"><b>${esc(p.pattern.code)}</b> ${esc(vName(v))}
               <button type="button" class="cmp-rm noprint" data-rm="${esc(p.id)}::${esc(v.id)}" aria-label="${esc(p.pattern.code + " " + vName(v))} 빼기">×</button></div>
           </td>`).join("")}</tr>

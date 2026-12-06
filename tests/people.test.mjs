@@ -11,7 +11,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  ACT_LABEL, NOBODY, activityHref, activityPeople, addedBy, changedBy, cleanName, filterActivity, filterProposals,
+  ACT_LABEL, NOBODY, activityHref, activityPeople, activityTarget, addedBy, changedBy, cleanName, filterActivity, filterProposals,
   folderByTitle, folderDeleteNote, groupByDay, keepDraft, peopleIn, pickerNames, proposalPeople, whoLines,
 } from "../web/js/people-rules.js";
 import { parseQuery, matchVars, fieldToken } from "../web/js/search.js";
@@ -168,6 +168,13 @@ test("최근 활동 — 사람 · 종류로 거르기, 날짜별 묶음, 가리�
   assert.deepEqual(groupByDay(items).map((g) => [g.day, g.items.length]), [["2026.12.02", 2], ["2026.12.01", 3]]);
   assert.deepEqual(items.map(activityHref), ["#/p/A", "#/p/B", "#/proposals/20261201-P-1-r0", "", "/lab/"]);
   assert.ok(items.every((x) => ACT_LABEL[x.act]), "모든 종류에 이름표");
+  // 줄에 보이는 '무엇' — 코드(고정폭)와 설명
+  assert.deepEqual(items.map(activityTarget), [
+    { code: "P W01", label: "" }, { code: "P M01", label: "" }, { code: "P-1", label: "Rev.0 가" },
+    { code: "P X01", label: "" }, { code: "", label: "잉크 · 바탕 · 시료 라이브러리" }]);
+  assert.deepEqual(activityTarget({ act: "push", id: "A", text: "P W01 · 고침 2 · 추가 1" }), { code: "P W01", label: "고침 2 · 추가 1" });
+  assert.deepEqual(activityTarget({ act: "edit", id: "A", text: "" }), { code: "A", label: "" }, "글자가 없으면 id");
+  assert.deepEqual(activityTarget({ act: "edit" }), { code: "", label: "" });
 });
 
 test("한글 접두 뒤 따옴표 값 — 추가:\"홍 길동\" 도 한 조건 · # · @ 가 붙은 건 예전처럼", () => {

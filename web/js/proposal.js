@@ -6,8 +6,9 @@ import { rerender } from "./main.js";
 import { groupOrder, movePattern, moveColor, normalizeOrder, movePatternTo, moveColorTo, sortPatterns } from "./cart-order.js";
 import { createHistory, sameItems } from "./order-history.js";
 import { workOf } from "./work.js";
-import { fbCountText, openFeedback } from "./feedback.js";
+import { FB, fbCountText, openFeedback } from "./feedback.js";
 import { NOBODY, filterProposals, proposalPeople } from "./people-rules.js";
+import { ART } from "./icons.js";
 
 /* ---------------- 순서 레일 상태 ---------------- */
 // 좁은 화면(1079px 이하)에서는 레일이 화면을 덮는 서랍이다 → 처음엔 접어 두고, 사용자가 고른 적이 있으면 그걸 따른다
@@ -356,7 +357,7 @@ export function renderProposal() {
   $("#cartbar").className = "cartbar"; $("#cartbar").innerHTML = "";   // 화면 밖에 숨은 버튼도 남기지 않기
   const m = liveModel(false);
   if (!m.items.length) {
-    $("#view").innerHTML = `<div class="wrap"><div class="empty-state"><h2>담긴 시편이 없습니다</h2>
+    $("#view").innerHTML = `<div class="wrap"><div class="empty-state">${ART.cartEmpty}<h2>담긴 시편이 없습니다</h2>
         <p>목차에서 카드의 컬러 칩을 눌러 담아보세요. 확정한 제안서는 보관함에 있습니다.</p>
         <button class="btn-dark" id="golist">시편 보러 가기</button> <button class="btn-line" id="goarch">제안서 보관함</button></div></div>`;
     $("#golist").onclick = () => (location.hash = "");
@@ -544,6 +545,17 @@ const archCtx = (slug) => ({
 });
 const stamp = (s) => { const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(String(s || "")); return m ? `${m[1]}.${m[2]}.${m[3]} ${m[4]}:${m[5]}` : String(s || "").slice(0, 16).replace("T", " "); };
 
+// 보관함 아이콘 — 아이콘 · 그래픽 소스 시안의 선 아이콘 (24px 격자, 선 1.75, currentColor)
+const ARCH_ICON = {
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>',
+  revise: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>',
+  rejected: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>',
+  info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
+};
+const firstChar = (name) => (Array.from(String(name || "").trim())[0] || "?").toUpperCase();
+
 export async function renderArchive() {
   document.body.classList.add("prop-mode");
   $("#cartbar").className = "cartbar"; $("#cartbar").innerHTML = "";
@@ -552,15 +564,21 @@ export async function renderArchive() {
   try { list = (await apiGet("/api/proposals")).proposals || []; } catch (e) { toast("보관함을 불러오지 못했습니다"); }
   if (location.hash !== "#/proposals") return;   // 기다리는 사이 다른 화면으로 이동
   App.archList = list;
-  $("#view").innerHTML = String(html`<div class="prop-toolbar"><div class="prop-toolbar-in">
-        <button class="btn-line" id="aback">← 목차</button>
-        <strong class="arch-title">제안서 보관함</strong><span class="arch-count">${list.length}건</span>
-        <div class="grow"></div>
-        <div class="field"><label for="arch-q">찾기</label><input class="w-lg" id="arch-q" value="${App.archQ || ""}" placeholder="문서번호 · 제목 · 고객 · 사람"></div>
-        ${archWhoHTML(list)}
-        <button class="btn-dark" id="adraft">작성 중인 제안서</button>
-      </div></div>
-      <div class="wrap" id="arch-body"></div>`);
+  $("#view").innerHTML = String(html`<div class="arch-shell">
+      <section class="arch-toolbar" aria-label="제안서 보관함 도구 줄">
+        <div class="arch-tl">
+          <button type="button" class="arch-back" id="aback">${raw(ARCH_ICON.back)}<span>목차</span></button>
+          <h1 class="arch-h1">제안서 보관함</h1>
+          <span class="arch-cnt" id="arch-n">${list.length}건</span>
+        </div>
+        <div class="arch-tr">
+          <label class="arch-search">${raw(ARCH_ICON.search)}<input type="search" id="arch-q" value="${App.archQ || ""}" placeholder="문서번호 · 제목 · 고객 · 사람" autocomplete="off" aria-label="제안서 찾기"></label>
+          ${archWhoHTML(list)}
+          <button type="button" class="arch-drafts" id="adraft"><span class="arch-dot" aria-hidden="true"></span><span>작성 중인 제안서</span></button>
+        </div>
+      </section>
+      <section class="arch-card" id="arch-body" aria-label="확정된 제안서 목록"></section>
+    </div>`);
   $("#aback").onclick = () => (location.hash = "");
   $("#adraft").onclick = () => (location.hash = "#/proposal");
   const qi = $("#arch-q");
@@ -568,7 +586,7 @@ export async function renderArchive() {
   qi.oninput = () => { App.archQ = qi.value; paintArchive(); };
   const wi = $("#arch-who");
   if (wi) wi.onchange = () => { App.archWho = wi.value; paintArchive(); };
-  paintArchive();
+  paintArchive(true);
 }
 
 /**
@@ -583,27 +601,51 @@ function archWhoHTML(list) {
   const anon = list.filter((x) => !String(x.createdBy || "").trim()).length;
   const cur = App.archWho || "";
   const opt = (value, label) => html`<option value="${value}"${cur === value ? raw(" selected") : ""}>${label}</option>`;
-  return html`<div class="field"><label for="arch-who">확정한 사람</label><select id="arch-who">
+  return html`<div class="arch-select"><select id="arch-who" aria-label="확정한 사람 고르기" title="확정한 사람">
       ${opt("", `모두 ${list.length}`)}
       ${me ? opt(me, `나 (${me}) ${mine ? mine.n : 0}`) : ""}
       ${people.filter((x) => x.name !== me).map((x) => opt(x.name, `${x.name} ${x.n}`))}
       ${anon ? opt(NOBODY, `이름 없음 ${anon}`) : ""}
-    </select></div>`;
+    </select>${raw(ARCH_ICON.chevron)}</div>`;
 }
 
-function paintArchive() {
+// 고객 반응 칩 — 채택은 초록, 수정 요청 · 반려는 주황(아이콘으로 구분)
+const archSignals = (x) => {
+  const fb = x.feedback || {};
+  const chips = FB.filter(([k]) => fb[k] > 0).map(([k, label]) =>
+    html`<span class="arch-chip is-${k}">${ARCH_ICON[k] ? raw(ARCH_ICON[k]) : ""}${label} ${fb[k]}</span>`);
+  if (x.missing) chips.push(html`<span class="arch-missing">${raw(ARCH_ICON.info)}이미지 ${x.missing}장 없음</span>`);
+  return chips.length ? html`<div class="arch-signals">${chips}</div>` : "";
+};
+
+function paintArchive(intro = false) {
   const body = $("#arch-body");
   if (!body) return;
   const list = App.archList || [];
   const rows = filterProposals(list, { who: App.archWho || "", q: App.archQ || "" });
-  body.innerHTML = String(html`${rows.length ? html`<div class="arch-list">${rows.map((x) => html`<a class="arch-row" href="#/proposals/${encodeURIComponent(x.slug)}">
-          <span class="arch-thumb">${x.thumb ? html`<img src="${archCtx(x.slug).img(x.thumb.pid, x.thumb.name)}?w=240" alt="" loading="lazy">` : ""}</span>
-          <span class="arch-main"><b>${x.title || "제안서"}</b><span>${[x.client, x.by].filter(Boolean).join(" · ") || "—"}</span></span>
-          <span class="arch-doc">${x.docNo || "—"} <em>Rev.${x.rev}</em></span>
-          <span class="arch-n">패턴 ${x.patterns} · 컬러 ${x.variations}${x.missing ? html` · <i class="warn">이미지 ${x.missing}장 없음</i>` : ""}${fbCountText(x.feedback) ? html`<i class="arch-fb">${fbCountText(x.feedback)}</i>` : ""}</span>
-          <span class="arch-date">${x.date ? fmtDate(x.date) : ""}<small>확정 ${stamp(x.createdAt)}</small>${x.createdBy ? html`<small class="arch-who" title="확정한 사람">${x.createdBy}</small>` : ""}</span>
-        </a>`)}</div>`
-    : html`<div class="empty-state"><h2>${list.length ? "찾는 제안서가 없습니다" : "아직 확정한 제안서가 없습니다"}</h2><p>제안서 화면에서 [확정 저장]을 누르면 여기에 보관됩니다.</p></div>`}`);
+  const n = $("#arch-n");
+  if (n) n.textContent = rows.length === list.length ? `${list.length}건` : `${rows.length} / ${list.length}건`;
+  // 처음 그릴 때만 줄이 하나씩 올라온다 — 찾는 글자마다 깜빡이지 않게
+  body.innerHTML = String(html`${rows.length ? html`<div class="arch-list${intro ? " arch-intro" : ""}">${rows.map((x) => {
+      const party = [x.client, x.by].filter(Boolean);
+      return html`<a class="arch-row" href="#/proposals/${encodeURIComponent(x.slug)}">
+          <span class="arch-thumb">${x.thumb ? html`<img src="${archCtx(x.slug).img(x.thumb.pid, x.thumb.name)}?w=480" alt="" loading="lazy">` : ""}</span>
+          <span class="arch-main"><span class="arch-row-title">${x.title || "제안서"}</span>
+            <span class="arch-party">${party.length ? party.map((t, i) => html`${i ? html`<span class="arch-sep" aria-hidden="true">·</span>` : ""}<span>${t}</span>`) : "—"}</span></span>
+          <span class="arch-spec">
+            <span class="arch-docline"><span class="arch-doc">${x.docNo || "—"}</span><span class="arch-rev">Rev.${x.rev}</span></span>
+            <span class="arch-n">패턴 ${x.patterns} · 컬러 ${x.variations}</span>
+            ${archSignals(x)}
+          </span>
+          <span class="arch-meta">
+            ${x.date ? html`<span class="arch-dl"><span class="arch-dk">제안</span><span class="arch-mono">${fmtDate(x.date)}</span></span>` : ""}
+            <span class="arch-dl"><span class="arch-dk">확정</span><span class="arch-mono">${stamp(x.createdAt)}</span></span>
+            ${x.createdBy ? html`<span class="arch-by" title="확정한 사람"><span>${x.createdBy}</span><span class="arch-avatar" aria-hidden="true">${firstChar(x.createdBy)}</span></span>` : ""}
+          </span>
+        </a>`;
+    })}</div>`
+    : html`<div class="arch-empty" role="status">${raw(ART.archiveEmpty)}<p class="arch-empty-title">${list.length ? "찾는 제안서가 없습니다" : "아직 확정한 제안서가 없습니다"}</p>
+        <p class="arch-empty-desc">${list.length ? "검색어나 확정한 사람을 바꿔 보세요." : "제안서 화면에서 [확정 저장]을 누르면 여기에 보관됩니다."}</p></div>`}`);
 }
 
 export async function renderArchived(slug) {

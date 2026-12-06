@@ -8,6 +8,7 @@
 import { $, $$, App, apiGet, esc, fmtDate, vName } from "./core.js";
 import { mergePlates, plateMatches } from "./plate-rules.js";
 import { showPlate } from "./plates.js";
+import { ART } from "./icons.js";
 
 let state = { q: "", onlyUsed: false };
 
@@ -43,7 +44,7 @@ function paint(rows, meta) {
     ? `<div class="tbl-wrap"><table class="mix pl-table">
         <tr><th>동판</th><th>종류·규격 (DB)</th><th>아카이브 시편</th><th>DB 등록 패턴</th><th>작업일지</th><th>메모</th></tr>
         ${list.map(rowHTML).join("")}</table></div>`
-    : `<div class="empty-state"><h2>조건에 맞는 동판이 없습니다</h2></div>`;
+    : `<div class="empty-state">${ART.platesEmpty}<h2>조건에 맞는 동판이 없습니다</h2></div>`;
   $("#pl-n").textContent = `${list.length} / ${rows.length}개`;
   $$("[data-plate]", body).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); showPlate(b.dataset.plate, b); }));
   const warn = $("#pl-warn");

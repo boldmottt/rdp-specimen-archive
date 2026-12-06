@@ -1485,6 +1485,27 @@ class LanPinTests(Base):
         server.CFG["lanPin"] = "2468"
         self.assertEqual(self.login("2468", "//evil.example/x")[2], "/")
 
+    def test_pin_page_is_self_contained_and_explains_which_pin(self):
+        """PIN 화면: 로고는 파일 안에(서버 밖 자원 없음) · 공용/개인 PIN 중 무엇을 받는지 안내 · 틀리면 알림."""
+        server.CFG["lanPin"] = "2468"
+        st, page = self.req("GET", "/")
+        page = page.decode("utf-8")
+        self.assertIn('class="brand-logo" src="data:image/png;base64,', page)
+        self.assertNotIn("http://", page)
+        self.assertNotIn("https://", page)
+        self.assertNotIn('class="card-note"', page)                     # 공용 PIN만이면 안내 없음
+        server.CFG["users"] = [{"name": "홍길동", "pin": "1357"}]
+        page = self.req("GET", "/")[1].decode("utf-8")
+        self.assertIn("<strong>공용 PIN</strong>이나 <strong>내 개인 PIN</strong>", page)
+        server.CFG["lanPin"] = ""
+        page = self.req("GET", "/")[1].decode("utf-8")
+        self.assertIn("<strong>내 개인 PIN</strong>을 입력하면", page)
+        self.assertNotIn("공용 PIN", page)
+        bad = server.lan_page_html("/", "PIN이 맞지 않습니다")
+        self.assertIn('class="card shake"', bad)
+        self.assertIn('<p class="status-msg visible" id="pinError" role="alert">PIN이 맞지 않습니다</p>', bad)
+        self.assertIn('value="/x?a=&quot;&lt;b&gt;"', server.lan_page_html('/x?a="<b>'))
+
 
 class AccessTests(Base):
     def setUp(self):
@@ -2014,6 +2035,30 @@ class BakeTests(Base):
         st, lst = self.req("GET", "/api/bake")
         self.assertEqual([f["name"] for f in lst["files"]], ["시편아카이브-고객용-선택.html"])
         self.assertEqual(self.req("POST", "/api/bake", {"audience": "x"})[0], 400)
+
+    def test_layout_per_audience(self):
+        """고객용은 처음 시안 값(CLIENT_CSS)을 더하고 · 내부용은 배합·메모를 펼친 채 시작(스크립트 없이도 보이게)."""
+        _, r = self.req("POST", "/api/bake", {"audience": "client", "pdf": False})
+        client = self.read(r["html"])
+        _, r = self.req("POST", "/api/bake", {"audience": "internal", "pdf": False})
+        internal = self.read(r["html"])
+        self.assertIn("고객용 · 보기 전용", client)
+        self.assertIn("내부용 · 보기 전용", internal)
+        self.assertIn(".select-vehicle{min-width:176px}", client)
+        self.assertNotIn(".select-vehicle{min-width:176px}", internal)
+        self.assertIn('<body class="show-details">', internal)
+        self.assertIn('id="more"', internal)
+        self.assertNotIn('id="more"', client)
+        self.assertIn('<span class="count-all">2개</span>', internal)   # 인쇄는 고른 조건과 상관없이 전부 세기
+
+    def test_logo_is_embedded_only_from_web_folder(self):
+        _, r = self.req("POST", "/api/bake", {"pdf": False})
+        self.assertIn('class="logo-img" src="data:image/png;base64,', self.read(r["html"]))
+        for bad in ("/../server.py", "//example.com/logo.png", "https://example.com/logo.png", "/brand/없는.png", "/index.html", ""):
+            server.CFG["logo"] = bad
+            self.assertEqual(server.logo_data_uri(), "", bad)
+        _, r = self.req("POST", "/api/bake", {"pdf": False})
+        self.assertNotIn('class="logo-img"', self.read(r["html"]))
 
     def test_download_only_baked_files(self):
         self.req("POST", "/api/bake", {"pdf": False})
