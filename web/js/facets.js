@@ -9,6 +9,7 @@
  */
 
 import { devInfo, vehiclesOf } from "./report-rules.js";
+import { addedBy } from "./people-rules.js";
 
 /** 값별 개수 — [{val, n}] 많은 순, 빈 값 제외 */
 export function valueCounts(patterns, get) {
@@ -89,6 +90,8 @@ export function autoFacets(patterns, workOf, topPerKind = 6) {
     { kind: "place", label: "작업장소", unit: "color" },
     { kind: "layers", label: "도수", unit: "color" },
     { kind: "coat", label: "도장 컬러", unit: "color" },
+    // 누가 추가했나 — 컬러에 적힌 이름, 없으면 시편을 만든 사람 (이름이 하나뿐이면 숨는다)
+    { kind: "by", label: "추가한 사람", unit: "color" },
   ];
   const out = [];
   // 추가 제안차종을 적은 시편이 하나도 없으면 위의 '대표 제안차종' 목록과 똑같은 칩이 된다 → 숨긴다
@@ -130,6 +133,7 @@ export function autoFacets(patterns, workOf, topPerKind = 6) {
       (p.variations || []).forEach((v) => {
         let val = "";
         if (kind === "place") val = String((workOf ? workOf(p, v) : (p.work || {})).place || "").trim();
+        else if (kind === "by") val = addedBy(p, v);
         else {
           const n = layersOf(v).length;
           val = n ? layerLabel(n) : "";

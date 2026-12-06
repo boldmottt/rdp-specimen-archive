@@ -22,6 +22,9 @@ export function fbCountText(counts) {
   return FB.filter(([k]) => counts && counts[k]).map(([k, l]) => `${l} ${counts[k]}`).join(" · ");
 }
 
+// '2026.12.01 기록 · 김철수' — 고객 반응을 적은 날과 사람(서버가 적는다)
+const atText = (f) => (f && f.at ? `${fmtDate(f.at.slice(0, 10))} 기록${f.by ? ` · ${f.by}` : ""}` : "");
+
 function rowHTML(slug, it, v, fb, img) {
   const key = `${it.pattern.id}::${v.id}`;
   const f = fb[key] || {};
@@ -35,7 +38,7 @@ function rowHTML(slug, it, v, fb, img) {
         </div>
         <input class="fb-note" maxlength="500" placeholder="고객 의견·요청 사항" value="${esc(f.note || "")}">
         <div class="fb-foot">
-          <span class="fb-at">${f.at ? esc(fmtDate(f.at.slice(0, 10))) + " 기록" : ""}</span>
+          <span class="fb-at">${esc(atText(f))}</span>
           ${exists ? `<button type="button" class="link-btn fb-apply"${f.status ? "" : " hidden"} title="${esc(applyTip(f.status))}">${esc(applyText(f.status))}</button>` : `<span class="fb-gone">아카이브에 없는 컬러</span>`}
         </div>
       </div>
@@ -73,7 +76,7 @@ export function openFeedback(slug, doc, m, img, onChange) {
       row.querySelectorAll(".fb-btn").forEach((b) => { const on = b.dataset.st === f.status; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
       const ap = row.querySelector(".fb-apply");
       if (ap) { ap.hidden = !f.status; ap.textContent = applyText(f.status); ap.title = applyTip(f.status); }
-      row.querySelector(".fb-at").textContent = f.at ? fmtDate(f.at.slice(0, 10)) + " 기록" : "";
+      row.querySelector(".fb-at").textContent = atText(f);
       onChange(r.counts || {});
     } catch (e) { toast("저장하지 못했습니다: " + e.message, 3500); }
   };
@@ -115,6 +118,7 @@ export async function loadProposalHistory(p, v) {
           ${x.client ? `<span class="wl-meta">${esc(x.client)}</span>` : ""} · ${esc(x.name)}
           ${x.status ? `<b class="fb-tag fb-${esc(x.status)}">${esc(LABEL[x.status] || x.status)}</b>` : `<span class="wl-meta">반응 미기록</span>`}</div>
         ${x.note ? `<div class="wl-sub">${esc(x.note)}</div>` : ""}
+        ${x.createdBy || x.by ? `<div class="wl-sub fb-people">${[x.createdBy && `확정 ${x.createdBy}`, x.by && `반응 기록 ${x.by}`].filter(Boolean).map(esc).join(" · ")}</div>` : ""}
       </div></li>`).join("")}</ul>`;
   now.hidden = false;
 }

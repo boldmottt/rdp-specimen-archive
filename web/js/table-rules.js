@@ -7,6 +7,7 @@
  */
 import { splitList } from "./doc-rules.js";
 import { platesOf } from "./work.js";
+import { addedBy, changedBy } from "./people-rules.js";
 
 const t = (x) => (x == null ? "" : Array.isArray(x) ? x.join(", ") : String(x)).trim();
 
@@ -35,9 +36,27 @@ export const COLUMNS = [
   { key: "tags", label: "태그", get: (p) => t((p.pattern || {}).tags), edit: "tags" },
   { key: "note", label: "메모", get: (p, v) => v.note, edit: "v.note" },
   { key: "updated", label: "수정", get: (p) => t(p.updatedAt).slice(0, 10) },
+  // 누가 — 이 컬러를 추가한 사람(없으면 시편을 만든 사람) · 시편을 마지막으로 저장한 사람 (people-rules.js)
+  { key: "addedBy", label: "추가한 사람", get: (p, v) => addedBy(p, v) },
+  { key: "changedBy", label: "마지막 저장", get: (p) => changedBy(p) },
 ];
 export const COL = Object.fromEntries(COLUMNS.map((c) => [c.key, c]));
-export const DEFAULT_HIDDEN = ["rev", "place", "note", "updated"];
+export const DEFAULT_HIDDEN = ["rev", "place", "note", "updated", "addedBy", "changedBy"];
+
+/** 열 설정을 처음 저장하게 된 때의 열 — 그 뒤에 생긴 열은 예전 설정에 없다 */
+const FIRST_COLUMNS = ["project", "code", "colorCode", "colorName", "status", "date", "rev", "rating", "client",
+  "worker", "place", "plates", "photos", "mixes", "tags", "note", "updated"];
+
+/**
+ * 숨길 열 — 저장된 설정(saved)이 없으면 기본값. 있으면 그대로 쓰되, 그 설정을 저장할 때 없던 열(seen 에 없는 열) 중
+ * 기본으로 숨기는 열은 숨긴다 — 새 열이 생겨도 쓰던 표에 빈 칸이 불쑥 생기지 않게.
+ * @param seen 설정을 저장할 때 있던 열 key 목록(예전 설정은 null → FIRST_COLUMNS)
+ */
+export function hiddenColumns(saved, seen) {
+  if (!Array.isArray(saved)) return DEFAULT_HIDDEN.slice();
+  const known = new Set(Array.isArray(seen) ? seen : FIRST_COLUMNS);
+  return saved.concat(DEFAULT_HIDDEN.filter((k) => !known.has(k) && !saved.includes(k)));
+}
 
 /**
  * 이 칸이 '시편 공통값'인가 — 고치면 같은 시편의 다른 컬러에도 똑같이 보인다(고객·태그, 컬러별 값이 없는 작업자·장소).
@@ -153,6 +172,8 @@ export const GROUPS = [
   { key: "place", label: "작업 장소", get: (p, v) => t(COL.place.get(p, v)) },
   { key: "month", label: "작업 월", get: (p, v) => t(v.date).replace(/[./]/g, "-").slice(0, 7) },
   { key: "rating", label: "별점", get: (p, v) => (v.rating ? "★".repeat(v.rating) : "") },
+  // internal: 안쪽 사람만 보는 기준 — 고객에게 보여 주는 연출 보기의 묶기에는 내놓지 않는다
+  { key: "addedBy", label: "추가한 사람", get: (p, v) => addedBy(p, v), internal: true },
 ];
 export const GROUP = Object.fromEntries(GROUPS.map((g) => [g.key, g]));
 

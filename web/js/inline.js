@@ -1,5 +1,5 @@
 /* RDP 시편 아카이브 — 상세 화면 인라인 편집 */
-import { App, adoptServerCopy, apiPut, byId, clone, colorNameFor, esc, markSaved, revOf, toast, varOf } from "./core.js";
+import { App, adoptServerCopy, apiPut, byId, clone, colorNameFor, conflictText, esc, markSaved, revOf, toast, varOf } from "./core.js";
 import { valueCounts } from "./facets.js";
 import { statusChoices } from "./table-rules.js";
 import { normMonth } from "./csv-import.js";
@@ -57,7 +57,7 @@ async function doInlineSave(pid, mutate) {
   } catch (e) {
     if (e.status === 409) {
       adoptServerCopy(e);
-      toast("다른 곳에서 먼저 저장되어 최신 내용으로 바꿨어요 — 다시 해 주세요", 3500);
+      toast(conflictText(e) + " — 최신 내용으로 바꿨어요, 다시 해 주세요", 3500);
     }
     else toast("저장 실패: " + e.message);
   }

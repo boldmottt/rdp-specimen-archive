@@ -7,7 +7,7 @@
  *
  * 되돌리기: 이 파일을 쓰는 화면을 지우면 된다. 저장한 내용은 시편 [이력]에서 되돌릴 수 있다.
  */
-import { App, adoptServerCopy, apiPut, byId, clone, markSaved, revOf, toast } from "./core.js";
+import { App, adoptServerCopy, apiPut, byId, clone, conflictText, markSaved, revOf, toast } from "./core.js";
 import { withSaveQueue } from "./inline.js";
 
 /** 한 시편 저장 — 저장 줄(withSaveQueue) 안에서 불린다. 던지지 않고 결과를 돌려준다 */
@@ -31,7 +31,7 @@ async function saveOne({ pid, mutate, label }) {
   } catch (e) {
     if (e.status === 409) {
       adoptServerCopy(e);           // 화면 사본을 최신본으로 — 새로고침 없이 다시 할 수 있다
-      return { fail: "다른 곳에서 먼저 저장됨 — 최신 내용으로 바꿨어요, 다시 해 주세요", label: label || p.pattern.code };
+      return { fail: conflictText(e) + " — 최신 내용으로 바꿨어요, 다시 해 주세요", label: label || p.pattern.code };
     }
     return { fail: e.message, label: label || p.pattern.code };
   }

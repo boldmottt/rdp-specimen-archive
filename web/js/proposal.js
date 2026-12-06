@@ -7,6 +7,7 @@ import { groupOrder, movePattern, moveColor, normalizeOrder, movePatternTo, move
 import { createHistory, sameItems } from "./order-history.js";
 import { workOf } from "./work.js";
 import { fbCountText, openFeedback } from "./feedback.js";
+import { NOBODY, filterProposals, proposalPeople } from "./people-rules.js";
 
 /* ---------------- 순서 레일 상태 ---------------- */
 // 좁은 화면(1079px 이하)에서는 레일이 화면을 덮는 서랍이다 → 처음엔 접어 두고, 사용자가 고른 적이 있으면 그걸 따른다
@@ -555,7 +556,8 @@ export async function renderArchive() {
         <button class="btn-line" id="aback">← 목차</button>
         <strong class="arch-title">제안서 보관함</strong><span class="arch-count">${list.length}건</span>
         <div class="grow"></div>
-        <div class="field"><label for="arch-q">찾기</label><input class="w-lg" id="arch-q" value="${App.archQ || ""}" placeholder="문서번호 · 제목 · 고객"></div>
+        <div class="field"><label for="arch-q">찾기</label><input class="w-lg" id="arch-q" value="${App.archQ || ""}" placeholder="문서번호 · 제목 · 고객 · 사람"></div>
+        ${archWhoHTML(list)}
         <button class="btn-dark" id="adraft">작성 중인 제안서</button>
       </div></div>
       <div class="wrap" id="arch-body"></div>`);
@@ -564,21 +566,42 @@ export async function renderArchive() {
   const qi = $("#arch-q");
   // 찾기: 입력 칸은 그대로 두고 받아 둔 목록만 다시 그린다 (한글 조합이 끊기지 않고, 글자마다 서버에 묻지 않음)
   qi.oninput = () => { App.archQ = qi.value; paintArchive(); };
+  const wi = $("#arch-who");
+  if (wi) wi.onchange = () => { App.archWho = wi.value; paintArchive(); };
   paintArchive();
+}
+
+/**
+ * 확정한 사람 고르기 — 모두 · 내가 확정한 것 · 사람별 · 이름 없음.
+ * 이름이 적힌 확정본이 하나도 없으면(사람 구분을 쓰기 전) 숨긴다.
+ */
+function archWhoHTML(list) {
+  const me = (App.me && App.me.name) || "";
+  const people = proposalPeople(list);
+  if (!people.length) { App.archWho = ""; return ""; }
+  const mine = people.find((x) => x.name === me);
+  const anon = list.filter((x) => !String(x.createdBy || "").trim()).length;
+  const cur = App.archWho || "";
+  const opt = (value, label) => html`<option value="${value}"${cur === value ? raw(" selected") : ""}>${label}</option>`;
+  return html`<div class="field"><label for="arch-who">확정한 사람</label><select id="arch-who">
+      ${opt("", `모두 ${list.length}`)}
+      ${me ? opt(me, `나 (${me}) ${mine ? mine.n : 0}`) : ""}
+      ${people.filter((x) => x.name !== me).map((x) => opt(x.name, `${x.name} ${x.n}`))}
+      ${anon ? opt(NOBODY, `이름 없음 ${anon}`) : ""}
+    </select></div>`;
 }
 
 function paintArchive() {
   const body = $("#arch-body");
   if (!body) return;
   const list = App.archList || [];
-  const q = (App.archQ || "").trim().toLowerCase();
-  const rows = list.filter((x) => !q || [x.docNo, x.title, x.client, x.by, x.date].join(" ").toLowerCase().includes(q));
+  const rows = filterProposals(list, { who: App.archWho || "", q: App.archQ || "" });
   body.innerHTML = String(html`${rows.length ? html`<div class="arch-list">${rows.map((x) => html`<a class="arch-row" href="#/proposals/${encodeURIComponent(x.slug)}">
           <span class="arch-thumb">${x.thumb ? html`<img src="${archCtx(x.slug).img(x.thumb.pid, x.thumb.name)}?w=240" alt="" loading="lazy">` : ""}</span>
           <span class="arch-main"><b>${x.title || "제안서"}</b><span>${[x.client, x.by].filter(Boolean).join(" · ") || "—"}</span></span>
           <span class="arch-doc">${x.docNo || "—"} <em>Rev.${x.rev}</em></span>
           <span class="arch-n">패턴 ${x.patterns} · 컬러 ${x.variations}${x.missing ? html` · <i class="warn">이미지 ${x.missing}장 없음</i>` : ""}${fbCountText(x.feedback) ? html`<i class="arch-fb">${fbCountText(x.feedback)}</i>` : ""}</span>
-          <span class="arch-date">${x.date ? fmtDate(x.date) : ""}<small>확정 ${stamp(x.createdAt)}</small></span>
+          <span class="arch-date">${x.date ? fmtDate(x.date) : ""}<small>확정 ${stamp(x.createdAt)}</small>${x.createdBy ? html`<small class="arch-who" title="확정한 사람">${x.createdBy}</small>` : ""}</span>
         </a>`)}</div>`
     : html`<div class="empty-state"><h2>${list.length ? "찾는 제안서가 없습니다" : "아직 확정한 제안서가 없습니다"}</h2><p>제안서 화면에서 [확정 저장]을 누르면 여기에 보관됩니다.</p></div>`}`);
 }
@@ -602,7 +625,7 @@ export async function renderArchived(slug) {
         <button class="btn-line" id="aback">← 보관함</button>
         <span class="arch-badge">확정본</span>
         <strong class="arch-title">${docLabel(m)}</strong>
-        <span class="arch-count">${m.title} · 확정 ${stamp(snap.createdAt || doc.createdAt)}${(snap.missing || []).length ? ` · 이미지 ${(snap.missing || []).length}장 없음` : ""}</span>
+        <span class="arch-count">${m.title} · 확정 ${stamp(snap.createdAt || doc.createdAt)}${snap.createdBy ? ` · ${snap.createdBy}` : ""}${(snap.missing || []).length ? ` · 이미지 ${(snap.missing || []).length}장 없음` : ""}</span>
         <div class="grow"></div>
         <button class="btn-line" id="afeedback" title="컬러마다 고객 반응(채택·수정 요청·반려)과 의견을 남깁니다">고객 피드백${fbCountText(feedbackCounts(doc)) ? html` <small>${fbCountText(feedbackCounts(doc))}</small>` : ""}</button>
         <button class="btn-line" id="arevise" title="이 확정본 내용을 작성 중인 제안서로 불러와 개정본(Rev+1)을 만듭니다">개정본 만들기</button>

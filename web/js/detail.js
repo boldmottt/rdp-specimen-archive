@@ -1,5 +1,5 @@
 /* RDP 시편 아카이브 — 시편 상세 · 배합표 · 예상색 */
-import { $, $$, App, adoptServerCopy, apiGet, apiPost, apiPut, byId, clearNewPhotos, clone, confirmDialog, dash, deriveId, esc, fmtDate, html, imgUrl, inCart, layers, markSaved, paintDots, raw, RESULT_LABEL, revOf, saveLS, toast, toggleCart, todayLocal, vName, varOf } from "./core.js";
+import { $, $$, App, adoptServerCopy, apiGet, apiPost, apiPut, byId, clearNewPhotos, clone, confirmDialog, conflictText, dash, deriveId, esc, fmtDate, html, imgUrl, inCart, layers, markSaved, paintDots, raw, RESULT_LABEL, revOf, saveLS, toast, toggleCart, todayLocal, vName, varOf } from "./core.js";
 import { inlineSave, inlineSettled, startInline } from "./inline.js";
 import { focusMissingRequired, saveNewPattern } from "./catalog.js";
 import { showPlate } from "./plates.js";
@@ -16,6 +16,8 @@ import { copyMixTo, inkSum } from "./mix-rules.js";
 import { ADDITIVE_KINDS, INK_PRIORITY, sortInks } from "./ink-rules.js";
 import { loadMixCheck, loadWorklogs } from "./worklog-link.js";
 import { loadProposalHistory } from "./feedback.js";
+import { whoLines } from "./people-rules.js";
+import { fieldToken } from "./search.js";
 import { compareList, inCompare, toggleCompareItem } from "./compare-page.js";
 import { openWorklogPicker } from "./from-worklog.js";
 import { bindRate, rateHTML } from "./rating.js";
@@ -314,7 +316,17 @@ function patternInfoHTML(p, v) {
       <dt>태그</dt><dd data-f="pattern.tags" data-tip="쉼표로 여러 개 — 목차 왼쪽 태그로 거를 수 있습니다">${chips(pat.tags)}</dd>
       <dt>개발 담당자</dt><dd data-f="pattern.developer" data-tip="이 패턴을 맡은 사람 — 개발 실적 보고서에 쓰입니다 (실제 인쇄한 사람은 「작업 정보」의 작업자)">${esc(dash(pat.developer))}</dd>
       <dt>개발 시점</dt>${dev}
+      ${whoHTML(p, v)}
     </dl>`;
+}
+
+// 누가 — 추가한 사람 · (다르면) 이 컬러 추가 · 마지막 저장. 서버가 적은 값이라 고칠 수 없다(누르면 그 사람 것만 찾기).
+//   고객 미팅 모드에서는 숨긴다(.kv-who)
+function whoHTML(p, v) {
+  return whoLines(p, v).map((x) => {
+    const tok = fieldToken(x.key === "changed" ? "editor" : "by", x.name);
+    return `<dt class="kv-who">${esc(x.label)}</dt><dd class="kv-who"><button type="button" class="link-btn who-find" data-who-q="${esc(tok)}" title="${esc(x.key === "changed" ? `${x.name} 님이 마지막으로 저장한 시편 찾기` : `${x.name} 님이 추가한 컬러 찾기`)}">${esc(x.name)}</button>${x.when ? ` <span class="muted">${esc(x.when)}</span>` : ""}</dd>`;
+  }).join("");
 }
 
 export function renderDetail(pid, vid, override) {
@@ -478,6 +490,12 @@ export function renderDetail(pid, vid, override) {
   if (!isNew && mixes.length) loadMixCheck(p, v);   // 작업일지에 적힌 같은 배치와 값이 다른지
   if (!isNew) bindRate($("#view"));
   if (!isNew) loadProposalHistory(p, v);   // 이 시편이 들어간 확정본과 고객 반응
+  // 사람 이름 → 목차에서 그 사람이 추가한(마지막으로 저장한) 것만
+  $$("[data-who-q]").forEach((b) => (b.onclick = () => {
+    App.q = b.dataset.whoQ;
+    const box = $("#search"); if (box) box.value = App.q;
+    location.hash = "";
+  }));
   if (!isNew) loadWorklogs(p);      // 작업일지(PCCS3)에서 이 시편과 관련된 작업 — 비동기, 없으면 칸을 숨긴 채로
   $$("[data-batch-compare]").forEach((b) => (b.onclick = () => {
     const layer = b.dataset.batchCompare;
@@ -561,7 +579,7 @@ export function renderDetail(pid, vid, override) {
             const i = App.patterns.findIndex((x) => x.id === target.id);
             if (i >= 0) App.patterns[i] = saved;
           } catch (e) {
-            if (e.status === 409) { adoptServerCopy(e); toast("다른 곳에서 먼저 저장되어 최신 내용으로 바꿨어요 — 사진을 다시 넣어 주세요", 3500); }
+            if (e.status === 409) { adoptServerCopy(e); toast(conflictText(e) + " — 최신 내용으로 바꿨어요, 사진을 다시 넣어 주세요", 3500); }
             else toast("저장 실패: " + e.message);
             return;
           }
@@ -627,12 +645,14 @@ export function renderDetail(pid, vid, override) {
       const src = clone(byId(pid) || p);
       delete src._file; delete src._mtime; delete src._sel;
       delete src.id; delete src.renamedFrom; delete src.createdAt; delete src.updatedAt; delete src.rev;
+      delete src.createdBy; delete src.updatedBy;                      // 누가 — 저장할 때 서버가 새로 적는다
       src.history = [];                                                // 작업일지 기록은 원본 시편의 것
       src.pattern = Object.assign({}, src.pattern, { code: "" });     // 코드는 새로 (같으면 저장이 막힌다)
       const today = todayLocal();
       (src.variations || []).forEach((vv) => {
         vv.images = [];                                                // 사진은 원본 폴더 것이라 복사하지 않는다
         delete vv.rating; delete vv.flag; delete vv.rev;               // 별점·깃발·Rev 는 원본을 평가한 것
+        delete vv.createdBy;
         vv.status = ""; vv.date = today;
         vv.mixes = (vv.mixes || []).map((m) => copyMixTo(m, [], today));   // 배합은 출발점으로 — 결과·실측 LAB·기준은 비움
       });

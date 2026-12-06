@@ -14,20 +14,20 @@
 import { $, $$, App, byId, esc, inCart, thumbUrl, toast, toggleCart, vName } from "./core.js";
 import { renderCart } from "./proposal.js";
 import {
-  COLUMNS, COL, DEFAULT_HIDDEN, GROUPS, GROUP, tableRows, sortRows, applyCell, groupRows, kanbanColumns, isShared, suggestValues,
+  COLUMNS, COL, GROUPS, GROUP, hiddenColumns, tableRows, sortRows, applyCell, groupRows, kanbanColumns, isShared, suggestValues,
 } from "./table-rules.js";
 import { normDate } from "./csv-import.js";
 import { saveMany } from "./save-many.js";
 import { rateHTML } from "./rating.js";
 
-const LS = { view: "rdp.view", sort: "rdp.tableSort", hidden: "rdp.tableHidden", dens: "rdp.density", group: "rdp.groupBy", kcols: "rdp.kanbanCols" };
+const LS = { view: "rdp.view", sort: "rdp.tableSort", hidden: "rdp.tableHidden", seen: "rdp.tableSeen", dens: "rdp.density", group: "rdp.groupBy", kcols: "rdp.kanbanCols" };
 const load = (k, d) => { try { const x = JSON.parse(localStorage.getItem(k)); return x == null ? d : x; } catch (e) { return d; } };
 const keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
 export const VIEW = {
   mode: load(LS.view, "card"),                  // "card" | "table" | "kanban"
   sort: load(LS.sort, null),                    // {key, dir} | null
-  hidden: new Set(load(LS.hidden, DEFAULT_HIDDEN)),
+  hidden: new Set(hiddenColumns(load(LS.hidden, null), load(LS.seen, null))),   // 새로 생긴 열은 기본 숨김대로
   dens: load(LS.dens, "m"),                     // "s" | "m" | "l" (카드 크기)
   group: load(LS.group, ""),                    // GROUPS 의 key | ""
   kcols: load(LS.kcols, []),                    // 칸반에 직접 추가한 칸
@@ -312,6 +312,7 @@ function bindTable(root, rerender) {
     $$("[data-colvis]", menu).forEach((x) => (x.onchange = () => {
       if (x.checked) VIEW.hidden.delete(x.dataset.colvis); else VIEW.hidden.add(x.dataset.colvis);
       keep(LS.hidden, [...VIEW.hidden]);
+      keep(LS.seen, COLUMNS.map((c) => c.key));   // 이 설정이 어떤 열까지 알고 저장됐는지(뒤에 생기는 열은 기본값으로)
       rerender();
       const m = $("#dt-cols"); if (m) m.hidden = false;
     }));

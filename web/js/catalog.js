@@ -19,6 +19,8 @@ import { workOf } from "./work.js";
 import { layerNoMissing, prepareDoc } from "./doc-rules.js";
 // 연출 보기(테이블 위 샘플 묶음) — 같은 목록·같은 거르기, 보여 주는 방식만 다르다
 import { SHOW, showHTML, showToolsHTML, showHintHTML, bindShow } from "./showroom.js";
+import { openActivity } from "./who.js";
+import { folderByTitle, folderDeleteNote } from "./people-rules.js";
 const nat = (a, b) => String(a == null ? "" : a).localeCompare(String(b == null ? "" : b), "ko", { numeric: true });
 
 /* ---------------- catalog ---------------- */
@@ -37,7 +39,7 @@ function filtered() {
   // 기준색은 있는데 ΔE 표가 비었으면(저장 직후 캐시를 버렸을 때) 정렬하지 않는다.
   //   드롭다운은 '색 가까운 순'인데 실제로는 원래 순서인 상태를 만들지 않기 위해.
   const sortMode = App.sort === "color" && !App.de ? "recent" : App.sort;
-  const Q = parseQuery(App.q, { tagMode: App.prop.tagMode });
+  const Q = parseQuery(App.q, { tagMode: App.prop.tagMode, me: App.me && App.me.name });
   HITS.clear();
   const list = App.patterns.filter((p) => {
     if (App.project !== "all" && p.project !== App.project) return false;
@@ -291,7 +293,7 @@ export function renderCatalog() {
   // 필터 ▾ 옆 숫자 = 저장된 검색 수 + 지금 검색에 걸린 태그 수
   const activeTerms = parseQuery(App.q).terms.filter((t) => !t.neg);
   const tagOnCount = activeTerms.filter((t) => t.key === "tag").length;
-  const autoOnCount = activeTerms.filter((t) => ["client", "place", "code", "layers", "plate", "color", "status"].includes(t.key)).length;
+  const autoOnCount = activeTerms.filter((t) => ["client", "place", "code", "layers", "plate", "color", "status", "by", "editor"].includes(t.key)).length;
   const filterCount = (App.smartFolders || []).length + tagOnCount + autoOnCount;
 
   // 결과 줄(B)에 쓸 값 — 지금 조건에 남은 컬러 수, 전부 담겨 있는지
@@ -305,7 +307,7 @@ export function renderCatalog() {
     const chips = fs.map((f) => {
       const on = f.q === App.q && f.project === App.project;
       return `<span class="chip sf${on ? " on" : ""}" data-sf="${esc(f.id)}">` +
-        `<b class="sf-name" title="눌러서 적용 · 두 번 눌러 이름 바꾸기">${esc(f.name)}</b>` +
+        `<b class="sf-name" title="${esc(folderByTitle(f))}눌러서 적용 · 두 번 눌러 이름 바꾸기">${esc(f.name)}</b>` +
         `<button class="sf-del" title="저장된 검색 지우기" aria-label="${esc(f.name)} 지우기">×</button></span>`;
     }).join("");
     // 저장할 조건이 없으면 버튼도 없다(검색어도 프로젝트 선택도 없을 때)
@@ -449,6 +451,7 @@ export function renderCatalog() {
               <button type="button" data-act="bake">보기 전용 파일 (맥 꺼져도 보기)</button>
               <button type="button" data-act="plates">동판 대장</button>
               <button type="button" data-act="compare">나란히 비교</button>
+              <button type="button" data-act="activity">최근 활동 (누가 무엇을)</button>
               <button type="button" data-act="help">검색 문법</button>
             </div>
           </div>
@@ -539,10 +542,12 @@ export function renderCatalog() {
     const dflt = App.q.trim() || (App.project !== "all" ? App.project : "저장된 검색");
     const name = (await promptDialog({ title: "저장된 검색 이름", value: dflt, ok: "저장" }) || "").trim();
     if (!name) return;
+    const me = App.me && App.me.name;
     App.smartFolders.push({
       id: "sf" + Date.now().toString(36), name,
       q: App.q, project: App.project,
       sort: App.sort === "code" ? "code" : "recent",   // 색 정렬은 기준색이 저장되지 않으므로 최근순으로
+      ...(me ? { by: me } : {}),                         // 만든 사람 — 서버가 같은 이름을 다시 적는다(보낸 값은 안 믿음). 저장 직후에도 보이게
     });
     saveSmart(); renderCatalog(); toast("저장했습니다");
   };
@@ -561,7 +566,7 @@ export function renderCatalog() {
     };
     el.querySelector(".sf-del").onclick = async (e) => {
       e.stopPropagation();
-      if (!(await confirmDialog({ title: "저장된 검색을 지울까요?", body: `'${f.name}'`, ok: "지우기", danger: true }))) return;
+      if (!(await confirmDialog({ title: "저장된 검색을 지울까요?", body: `'${f.name}'${folderDeleteNote(f, App.me && App.me.name)}`, ok: "지우기", danger: true }))) return;
       App.smartFolders = (App.smartFolders || []).filter((x) => x.id !== f.id);
       saveSmart(); renderCatalog();
     };
@@ -648,6 +653,7 @@ export function renderCatalog() {
       else if (act === "csvin") openCsvImport(renderCatalog);
       else if (act === "compare") location.hash = "#/compare";
       else if (act === "sync") doSyncAll();
+      else if (act === "activity") openActivity();
       else if (act === "board") {
         // 좁은 화면에서는 결과 줄의 보드 링크가 숨으므로 메뉴가 유일한 진입로다
         if (App.project === "all") toast("왼쪽에서 대표 제안차종을 먼저 고르세요");

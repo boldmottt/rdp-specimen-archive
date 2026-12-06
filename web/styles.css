@@ -1518,3 +1518,56 @@ body:has(.cartbar.show){padding-bottom:84px}
 .im-actions .grow{flex:1}
 @media screen and (max-width:760px){.ink-master{width:100vw;max-width:none}.im-body{padding:14px 12px 12px}}
 @media print{.ink-master{display:none!important}}
+
+/* ---------- 사람 구분: '나' 칩 · 이름 고르기 · 최근 활동 (who.js) ---------- */
+.whobtn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 12px 0 5px;border:1px solid var(--line-2);border-radius:999px;background:transparent;font-size:12.5px;color:var(--ink-2);cursor:pointer;white-space:nowrap;max-width:190px;transition:.15s;flex:none}
+.whobtn:hover{border-color:var(--ink);color:var(--ink)}
+.whobtn[hidden]{display:none}
+.whobtn .who-name{overflow:hidden;text-overflow:ellipsis}
+.whobtn.is-unset{border-style:dashed}
+.whobtn.is-unset .who-dot{background:transparent;color:var(--ink-3);box-shadow:inset 0 0 0 1px var(--line-2)}
+.who-dot{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;font-size:11.5px;font-weight:700;flex:none;line-height:1}
+.who-lock{width:12px;height:12px;stroke:currentColor;stroke-width:2;fill:none;flex:none;opacity:.7}
+.who-ico{width:15px;height:15px;stroke:currentColor;stroke-width:2;fill:none}
+.who-dialog{width:min(560px,94vw)}
+.who-dialog h3 small,.activity-dialog h3 small{font-size:12px;font-weight:500;color:var(--ink-3);margin-left:6px}
+.who-dialog .who-now{font-size:13px;margin:0 0 14px;line-height:1.6}
+.who-dialog .muted,.activity-dialog .muted{color:var(--ink-3)}
+.who-names{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.who-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 12px 4px 4px}
+.who-chip .who-dot{width:22px;height:22px;font-size:10.5px}
+.who-chip[disabled]{opacity:.55;cursor:not-allowed}
+.who-new{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.who-new input{flex:1 1 160px;min-width:0;border:1px solid var(--line-2);border-radius:9px;padding:9px 12px;font:inherit;font-size:13px;color:var(--ink);background:transparent;outline:none}
+.who-new input:focus{border-color:var(--ink);background:#fff}
+.who-foot{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.activity-dialog{width:min(720px,94vw)}
+.act-filters{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 6px;font-size:12px;color:var(--ink-3)}
+.act-filters select{margin-left:6px;border:1px solid var(--line-2);border-radius:8px;padding:6px 8px;font:inherit;font-size:12.5px;color:var(--ink);background:transparent}
+.act-day{margin:16px 0 6px;font-size:12px;font-weight:650;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.act-list{list-style:none;margin:0;padding:0}
+.act-list li{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px;min-width:0}
+.act-t{width:40px;flex:none;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.act-who{flex:none;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.act-who.is-anon{font-weight:400;color:var(--ink-3)}
+.act-k{flex:none;font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line-2);color:var(--ink-2)}
+.act-k.act-create{border-color:var(--ok);color:var(--ok)}
+.act-k.act-delete{border-color:var(--ng);color:var(--ng)}
+.act-k.act-confirm,.act-k.act-push{border-color:var(--ink);color:var(--ink)}
+.activity-dialog .act-what{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}
+.act-empty{font-size:12.5px;padding:18px 0}
+/* 시편 정보의 '추가한 사람 · 마지막 저장' — 누르면 그 사람 것 찾기. 고객 미팅 모드에서는 숨긴다 */
+.kv .who-find{font-size:inherit}
+.kv-who .muted{font-size:11.5px;color:var(--ink-3)}
+.detail.meeting .kv-who{display:none}
+.history-dialog .hi-who{font-weight:650}
+.arch-date .arch-who{color:var(--ink-2)}
+.fb-people{color:var(--ink-3)}
+@media screen and (max-width:760px){
+  /* 좁은 화면: 첫 줄(로고 · 보기 방식) 끝에 둔다 — 검색 줄을 좁히지 않게 */
+  .whobtn{order:0;height:36px;padding:0 4px;max-width:none}
+  .whobtn .who-name,.whobtn .who-lock{display:none}
+  .act-list li{flex-wrap:wrap;gap:4px 8px}
+  .activity-dialog .act-what{flex-basis:100%;white-space:normal}
+}
+@media print{.whobtn{display:none}}

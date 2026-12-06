@@ -2,7 +2,7 @@
 import { KIND_LABEL, parsePatternCode } from "./report-rules.js";
 import { normMonth } from "./csv-import.js";
 import { statusChoices } from "./table-rules.js";
-import { $, $$, App, RESULT_LABEL, apiDelete, apiGet, apiPost, apiPut, byId, clone, colorNameFor, confirmDialog, deriveId, esc, flushNewPhotos, imgUrl, markSaved, normalizeDoc, remapPid, revOf, saveLS, toast, todayLocal, vName } from "./core.js";
+import { $, $$, App, RESULT_LABEL, apiDelete, apiGet, apiPost, apiPut, byId, clone, colorNameFor, confirmDialog, conflictText, deriveId, esc, flushNewPhotos, imgUrl, markSaved, normalizeDoc, remapPid, revOf, saveLS, toast, todayLocal, vName } from "./core.js";
 import { renderCatalog } from "./catalog.js";
 import { addInkTag, bindRecipePreviews, inkCanon, inkInfo, inkLabel, inkOrder, inkPool, inkShort, inkVendor, isAdditiveInk, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate } from "./detail.js";
 import { renderCart } from "./proposal.js";
@@ -1791,7 +1791,7 @@ export async function saveDraft() {
     renderDrawer();
   } catch (e) {
     if (e.status === 409 && e.payload && e.payload.current) {
-      const ok = await confirmDialog({ title: "다른 곳에서 먼저 저장되었습니다", body: "최신 내용을 불러올까요? 지금 편집 중인 내용은 사라집니다.", ok: "불러오기", danger: true });
+      const ok = await confirmDialog({ title: conflictText(e), body: "최신 내용을 불러올까요? 지금 편집 중인 내용은 사라집니다.", ok: "불러오기", danger: true });
       if (ok) {
         const cur = normalizeDoc(e.payload.current);
         const i = App.patterns.findIndex((x) => x.id === cur.id);

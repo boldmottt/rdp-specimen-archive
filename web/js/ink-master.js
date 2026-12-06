@@ -9,7 +9,7 @@
  * 저장은 컬러연구소와 같은 길(PUT /api/lab/library — 백업 · 동시 저장 확인 · 서버 검사)로 간다.
  * 바꾸는 규칙은 ink-rules.js 의 applyMasterRows(테스트 있음).
  */
-import { $, $$, App, apiGet, apiPut, confirmDialog, esc, toast } from "./core.js";
+import { $, $$, App, apiGet, apiPut, confirmDialog, esc, firstSaver, toast } from "./core.js";
 import { inkInfo, inkLabel, inkPool, labToCss, loadInkCatalog } from "./detail.js";
 import { ADDITIVE_KINDS, MASTER_KINDS, applyMasterRows, masterKind, parseLabTriple, sortAdditives } from "./ink-rules.js";
 
@@ -196,7 +196,8 @@ export async function openInkMaster({ onlyMissing = false, onSaved } = {}) {
       btn.textContent = "저장";
       if (e.status === 409) {
         err.hidden = false;
-        err.innerHTML = `그사이 컬러연구소에서 라이브러리가 바뀌었어요 — <button type="button" class="mini-btn" id="im-reload">다시 불러오기</button> 를 누르고 다시 적어 주세요.`;
+        const by = firstSaver(e);
+        err.innerHTML = `그사이 ${by ? `${esc(by)}님이` : "컬러연구소에서"} 라이브러리를 바꿨어요 — <button type="button" class="mini-btn" id="im-reload">다시 불러오기</button> 를 누르고 다시 적어 주세요.`;
         $("#im-reload", dlg).onclick = () => { dirty = false; openInkMaster({ onlyMissing: only, onSaved }); };
       } else showErr(`저장하지 못했어요 — ${e.message || "다시 시도해 주세요"}`);
       return;

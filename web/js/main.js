@@ -1,5 +1,6 @@
 /* RDP 시편 아카이브 — 라우터 · 부팅 (진입점) */
-import { $, $$, App, apiGet, clearNewPhotos, esc, loadLS, normalizeDoc, saveSmart, toast } from "./core.js";
+import { $, $$, App, apiGet, claimDraft, clearNewPhotos, esc, loadLS, normalizeDoc, saveLS, saveSmart, toast, writeLocalDraft } from "./core.js";
+import { bindWhoSync, loadMe, paintWho } from "./who.js";
 import { renderCatalog, saveNewPattern } from "./catalog.js";
 import { setShow, paintShowSeg } from "./showroom.js";
 import { loadInkCatalog, renderDetail } from "./detail.js";
@@ -68,6 +69,11 @@ export function rerender() {
 /* ---------------- boot ---------------- */
 async function boot() {
   loadLS();
+  // 누가 쓰는지 먼저 — 이 브라우저의 초안이 다른 사람 것이면 비운다(서버의 내 초안을 받기 전에, 무엇이든 저장하기 전에)
+  const me = await loadMe();
+  if (me) claimDraft(me.name || "");
+  paintWho();
+  bindWhoSync();
   bindCrop();
   $("#brand").onclick = () => (location.hash = "");
   $("#navhome").onclick = () => (location.hash = "");
@@ -123,6 +129,11 @@ async function boot() {
       if (serverTs >= localTs) {
         if (Array.isArray(ui.state.cart)) App.cart = ui.state.cart;
         if (ui.state.prop) App.prop = Object.assign(App.prop, ui.state.prop);
+        writeLocalDraft();          // 이 브라우저 사본도 맞춘다(서버를 못 읽는 다음 부팅에도 내 초안이 열리게)
+      } else if (localTs) {
+        // 이 브라우저 초안이 더 새것 — 이름을 정하며 이어 쓴 초안 · 서버에 못 보낸 변경. 서버의 내 몫으로 올려 둔다
+        //   (안 올리면 다른 이름으로 갔다 돌아왔을 때 이 초안이 사라졌다)
+        saveLS();
       }
       // 저장된 검색은 서버가 정본(여러 탭·다른 PC 와 맞추기 위해). rev 가 더 크면 서버 것을 쓴다.
       const sfServerRev = Number(ui.state.smartFoldersRev || 0);
@@ -229,6 +240,9 @@ async function boot() {
         <p style="font-size:12px;color:#8d9198">${esc(e.message)}</p></div></div>`;
     return;
   }
+  // 부팅이 끝나기 전에(시편 목록을 받는 동안) 검색창에 쳐 둔 글자도 반영한다 — 그때는 입력 처리기가 아직 없었다
+  const typed = $("#search").value;
+  if (typed && typed !== App.q) App.q = typed;
   renderCart();
   rerender();
 }

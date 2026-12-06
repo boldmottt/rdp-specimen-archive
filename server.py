@@ -202,6 +202,36 @@ def stamp_doc(doc):
     doc["rev"] = new_rev()
 
 
+def _put_name(obj, key, name):
+    if name:
+        obj[key] = name
+    else:
+        obj.pop(key, None)
+
+
+def stamp_people(doc, prev, me, new_file):
+    """누가 만들고 고쳤는지 — 서버가 정한다(화면 · JSON 탭이 보낸 값은 무시).
+    시편: createdBy = 처음 만든 사람(있던 파일이면 그 값 그대로) · updatedBy = 이번에 저장한 사람(모르면 지운다 —
+    앞사람 이름이 남으면 그 사람이 고친 것처럼 보인다).
+    컬러: 이번에 새로 생긴 컬러는 이번에 저장한 사람, 있던 컬러는 처음 값 그대로."""
+    prev = prev if isinstance(prev, dict) else None
+
+    def was(x):
+        return x.strip() if isinstance(x, str) else ""
+
+    _put_name(doc, "createdBy", me if new_file else was(prev.get("createdBy")) if prev else "")
+    _put_name(doc, "updatedBy", me)
+    old = {}
+    for v in (prev or {}).get("variations") or []:
+        if isinstance(v, dict) and v.get("id") is not None:
+            old[str(v["id"])] = v
+    for v in doc.get("variations") or []:
+        if not isinstance(v, dict):
+            continue
+        o = old.get(str(v.get("id")))
+        _put_name(v, "createdBy", was(o.get("createdBy")) if o is not None else me if (new_file or prev) else "")
+
+
 def safe_id(seg: str) -> str:
     if not ID_RE.match(seg or ""):
         raise ValueError(f"invalid id: {seg!r}")
@@ -336,8 +366,15 @@ class UIStateConflict(Exception):
     """다른 곳에서 먼저 바뀐 저장된 검색을 덮어쓰려 할 때."""
 
 
-def clean_smart_folders(x) -> list:
-    """저장된 검색 목록을 저장 가능한 모양으로 다듬는다(이상한 값은 버린다)."""
+def clean_smart_folders(x, old=None, who="") -> list:
+    """저장된 검색 목록을 저장 가능한 모양으로 다듬는다(이상한 값은 버린다).
+    만든 사람(by)은 서버가 적는다 — 이미 있던 폴더(old)는 처음 적은 그대로(없었으면 없음), 새 폴더만 지금 사람(who).
+    화면이 보낸 by 는 믿지 않는다."""
+    known = {}
+    for f in (old if isinstance(old, list) else []):
+        if isinstance(f, dict) and f.get("id"):
+            b = f.get("by")
+            known[str(f.get("id"))[:40]] = b if isinstance(b, str) else ""
     out = []
     for f in (x if isinstance(x, list) else [])[:80]:
         if not isinstance(f, dict):
@@ -347,23 +384,49 @@ def clean_smart_folders(x) -> list:
         if not fid or not name:
             continue
         sort = f.get("sort") if f.get("sort") in ("recent", "code") else "recent"
-        out.append({
+        item = {
             "id": fid,
             "name": name,
             "q": str(f.get("q") or "")[:300],
             "project": str(f.get("project") or "all")[:80],
             "sort": sort,
-        })
+        }
+        by = known[fid] if fid in known else (who or "")
+        if by:
+            item["by"] = by
+        out.append(item)
     return out
 
 
-def merge_ui_state(cur, body) -> dict:
+UI_MINE = ("cart", "prop", "ts")   # 사람마다 따로 — 작성 중인 제안서(담긴 시편 · 제목 · 코멘트)
+UI_PEOPLE_MAX = 50                 # 이름을 자꾸 바꿔도 끝없이 쌓이지 않게 (오래 안 쓴 사람부터 정리)
+
+
+def _ui_ts(slot) -> float:
+    try:
+        return float((slot or {}).get("ts") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0.0
+
+
+def merge_ui_state(cur, body, who="") -> dict:
     """지금 파일 내용(cur)에 요청 본문(body)의 키만 얹는다.
-    smartFolders 가 들어오면 smartFoldersRev 를 검사해 충돌이면 UIStateConflict."""
+    장바구니 · 제안서(cart · prop · ts)는 사람마다 따로(byUser[이름]) — 이름을 안 정한 사람은 예전처럼 맨 위 칸.
+    저장된 검색(smartFolders)은 다 같이 쓴다. smartFolders 가 들어오면 smartFoldersRev 를 검사해 충돌이면 UIStateConflict."""
     out = dict(cur) if isinstance(cur, dict) else {}
-    for k in ("cart", "prop", "ts"):
+    slot = out
+    if who:
+        people = dict(out["byUser"]) if isinstance(out.get("byUser"), dict) else {}
+        slot = dict(people[who]) if isinstance(people.get(who), dict) else {}
+    for k in UI_MINE:
         if isinstance(body, dict) and k in body:
-            out[k] = body[k]
+            slot[k] = body[k]
+    if who:
+        people[who] = slot
+        if len(people) > UI_PEOPLE_MAX:
+            keep = sorted(people, key=lambda n: (n == who, _ui_ts(people[n])), reverse=True)[:UI_PEOPLE_MAX]
+            people = {n: people[n] for n in keep}
+        out["byUser"] = people
     if isinstance(body, dict) and "smartFolders" in body:
         have = out.get("smartFoldersRev")
         try:
@@ -378,9 +441,32 @@ def merge_ui_state(cur, body) -> dict:
                 want = None
         if want is not None and want != have:
             raise UIStateConflict(f"저장된 검색이 다른 곳에서 먼저 바뀌었습니다 (rev {have})")
-        out["smartFolders"] = clean_smart_folders(body["smartFolders"])
+        out["smartFolders"] = clean_smart_folders(body["smartFolders"], out.get("smartFolders"), who)
         out["smartFoldersRev"] = have + 1
     return out
+
+
+def ui_state_for(state, who="") -> dict:
+    """화면에 돌려줄 모양 — 내 장바구니 · 제안서 + 다 같이 쓰는 저장된 검색. 다른 사람 칸은 보내지 않는다."""
+    st = state if isinstance(state, dict) else {}
+    out = {k: v for k, v in st.items() if k not in UI_MINE and k != "byUser"}
+    mine = st
+    if who:
+        people = st.get("byUser") if isinstance(st.get("byUser"), dict) else {}
+        mine = people.get(who) if isinstance(people.get(who), dict) else {}
+    for k in UI_MINE:
+        if k in mine:
+            out[k] = mine[k]
+    return out
+
+
+def read_ui_state() -> dict:
+    try:
+        with open(UI_STATE, encoding="utf-8") as f:
+            st = json.load(f)
+        return st if isinstance(st, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def normalize_shape(doc: dict, coerce: bool = False) -> list:
@@ -1981,6 +2067,7 @@ def proposal_summary(slug, doc):
     return {"slug": slug, "docNo": doc.get("docNo") or "", "rev": str(doc.get("rev") or "0"),
             "title": doc.get("title") or "", "client": doc.get("client") or "", "by": doc.get("by") or "",
             "date": doc.get("date") or "", "createdAt": snap.get("createdAt") or doc.get("createdAt") or "",
+            "createdBy": str(snap.get("createdBy") or ""),
             "patterns": len(items), "variations": len(vars_),
             "missing": len(snap.get("missing")) if isinstance(snap.get("missing"), list) else 0,
             "thumb": thumb, "feedback": feedback_counts(doc)}
@@ -2004,8 +2091,9 @@ def feedback_counts(doc) -> dict:
     return out
 
 
-def set_feedback(doc, key, status, note) -> dict:
-    """키(시편id::컬러id)가 이 확정본에 있는 컬러일 때만. 상태·메모가 둘 다 비면 그 키를 지운다."""
+def set_feedback(doc, key, status, note, by="") -> dict:
+    """키(시편id::컬러id)가 이 확정본에 있는 컬러일 때만. 상태·메모가 둘 다 비면 그 키를 지운다.
+    by = 적은 사람(모르면 비운다)."""
     keys = {f"{pid}::{v.get('id')}" for pid, v in _proposal_vars(doc) if pid and v.get("id")}
     if key not in keys:
         raise ValueError("이 확정본에 없는 컬러입니다")
@@ -2015,6 +2103,8 @@ def set_feedback(doc, key, status, note) -> dict:
     fb = _feedback(doc)
     if status or note:
         fb[key] = {"status": status, "note": note, "at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}
+        if by:
+            fb[key]["by"] = by
     else:
         fb.pop(key, None)
     doc["feedback"] = fb
@@ -2033,7 +2123,8 @@ def proposals_for(pid) -> list:
             out.append({"slug": slug, "docNo": doc.get("docNo") or "", "rev": str(doc.get("rev") or "0"),
                         "title": doc.get("title") or "", "client": doc.get("client") or "", "date": doc.get("date") or "",
                         "vid": v["id"], "name": v.get("name") or v.get("colorName") or v.get("colorCode") or v["id"],
-                        "status": f.get("status") or "", "note": f.get("note") or "", "at": f.get("at") or ""})
+                        "status": f.get("status") or "", "note": f.get("note") or "", "at": f.get("at") or "",
+                        "by": str(f.get("by") or ""), "createdBy": str(_snap(doc).get("createdBy") or "")})
     return out
 
 
@@ -2563,9 +2654,8 @@ def is_loopback(ip: str) -> bool:
     return ip.startswith("127.") or ip in ("::1", "::ffff:127.0.0.1")
 
 
-def lan_token() -> str:
-    """PIN 쿠키 값. 서명 키는 앱 폴더에 한 번 만들어 둔다 (드라이브로 동기화되지 않고 저장소에도 안 올라감).
-    PIN을 바꾸면 예전 쿠키는 더 이상 맞지 않는다."""
+def _lan_key() -> bytes:
+    """PIN 쿠키 서명 키. 앱 폴더에 한 번 만들어 둔다 (드라이브로 동기화되지 않고 저장소에도 안 올라감)."""
     global _LAN_KEY
     if _LAN_KEY is None:
         path = os.path.join(HERE, ".lan-secret")
@@ -2580,7 +2670,173 @@ def lan_token() -> str:
                 atomic_write(path, _LAN_KEY)
             except OSError:
                 pass   # 못 쓰면 이번 실행 동안만 (다시 켜면 PIN을 한 번 더 입력)
-    return hmac.new(_LAN_KEY, ("rdp-lan:" + lan_pin()).encode("utf-8"), hashlib.sha256).hexdigest()
+    return _LAN_KEY
+
+
+def lan_token() -> str:
+    """공용 PIN 쿠키 값. PIN을 바꾸면 예전 쿠키는 더 이상 맞지 않는다."""
+    return hmac.new(_lan_key(), ("rdp-lan:" + lan_pin()).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def lan_user_token(name: str, pin: str) -> str:
+    """개인 PIN 쿠키 값 — 이름과 PIN으로 서명한다. 그 사람 PIN을 바꾸면 그 사람 쿠키만 무효."""
+    return hmac.new(_lan_key(), ("rdp-lan-user:" + name + "\n" + pin).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+# ---------------------------------------------------------------- 사용자 구분
+# 누가 요청했는지 (보안이 아니라 '구분'용이다):
+#   터널(Cloudflare Access)  → 로그인 이메일. config.json users 에 그 이메일이 있으면 그 이름
+#   LAN 개인 PIN(users[].pin) → 그 사람
+#   그 밖(이 맥 · 공용 PIN · PIN 없는 LAN) → 화면 위 '나' 칩에서 고른 이름 (쿠키 rdp_who, 1년)
+# 터널 · 개인 PIN으로 들어온 사람만 이름이 고정되고, 그 사람들 이름은 이 맥이 아니면 고를 수 없다(사칭 방지).
+WHO_COOKIE = "rdp_who"
+NAME_MAX = 30
+
+
+def clean_name(x) -> str:
+    """사람 이름 정리 — 앞뒤 · 연속 공백 정리, NFC, 30자까지. 제어문자 · 따옴표 · <> · 역슬래시가 있으면 ''."""
+    if not isinstance(x, str):
+        return ""
+    t = unicodedata.normalize("NFC", re.sub(r"\s+", " ", x).strip())
+    if not t or len(t) > NAME_MAX or re.search(r'[\x00-\x1f\x7f"<>\\]', t):
+        return ""
+    return t
+
+
+def cfg_users() -> list:
+    """config.json 의 users — [{name, email, pin}]. 문자열 하나는 이름만 적은 것. 이름 없는 항목 · 같은 이름 두 번째는 버린다."""
+    out, seen = [], set()
+    raw = CFG.get("users")
+    for u in raw if isinstance(raw, list) else []:
+        if isinstance(u, str):
+            u = {"name": u}
+        if not isinstance(u, dict):
+            continue
+        name = clean_name(u.get("name"))
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        out.append({"name": name, "email": str(u.get("email") or "").strip().lower(), "pin": str(u.get("pin") or "").strip()})
+    return out
+
+
+def user_by_email(email: str) -> str:
+    e = (email or "").strip().lower()
+    return next((u["name"] for u in cfg_users() if e and u["email"] == e), "")
+
+
+def protected_names() -> set:
+    """로그인(이메일 · 개인 PIN)으로만 쓰는 이름 — 다른 기기에서 '나' 칩으로 고를 수 없다."""
+    return {u["name"] for u in cfg_users() if u["email"] or u["pin"]}
+
+
+def access_emails() -> set:
+    """터널에서 받을 이메일. cfAccessEmail(쉼표로 여러 개 · 목록도 됨)을 적었을 때만 거르고,
+    그때는 users 의 이메일도 함께 받는다. 비어 있으면 Access 정책이 들여보낸 사람은 모두 (예전과 같다)."""
+    raw = CFG.get("cfAccessEmail")
+    items = raw if isinstance(raw, list) else re.split(r"[,;\s]+", str(raw or ""))
+    want = {str(x).strip().lower() for x in items if str(x).strip()}
+    if want:
+        want |= {u["email"] for u in cfg_users() if u["email"]}
+    return want
+
+
+def lan_users() -> list:
+    """개인 PIN이 있는 사람 [(이름, PIN)]. 공용 PIN과 같은 PIN은 누구인지 알 수 없어 공용으로 본다."""
+    shared = lan_pin()
+    return [(u["name"], u["pin"]) for u in cfg_users() if u["pin"] and u["pin"] != shared]
+
+
+def lan_pin_on() -> bool:
+    """LAN에서 PIN을 받는가 (공용 PIN이나 개인 PIN 중 하나라도)."""
+    return bool(lan_pin() or lan_users())
+
+
+def users_warnings() -> list:
+    """users 설정에서 헷갈리는 것 — 서버를 켤 때 알려 준다."""
+    out, pins = [], {}
+    for u in cfg_users():
+        if u["pin"]:
+            if u["pin"] == lan_pin():
+                out.append(f"{u['name']}의 PIN이 공용 lanPin과 같아서 그 PIN으로 들어오면 누구인지 알 수 없어요")
+            elif u["pin"] in pins:
+                out.append(f"{pins[u['pin']]} · {u['name']}의 PIN이 같아서 그 PIN으로는 {pins[u['pin']]}(으)로 들어가요")
+            else:
+                pins[u["pin"]] = u["name"]
+            if len(u["pin"]) < 4:
+                out.append(f"{u['name']}의 PIN이 너무 짧아요 (4자리 이상 권장)")
+    return out
+
+
+def known_people() -> list:
+    """작성 중인 제안서를 남긴 사람 이름(최근 순) — '나' 칩 후보에 쓴다."""
+    people = read_ui_state().get("byUser")
+    if not isinstance(people, dict):
+        return []
+    return [n for n in sorted(people, key=lambda n: _ui_ts(people[n]), reverse=True) if clean_name(n) == n]
+
+
+# ---------------------------------------------------------------- 최근 활동
+# 시편 만들기 · 고치기 · 이름 바꾸기 · 지우기, 제안서 확정, DB로 보내기를 누가 했는지 한 줄씩 남긴다(_ui/activity.jsonl).
+# 기록은 덤이다 — 실패해도 본 작업은 그대로. 고치기는 같은 사람이 같은 시편을 30분 안에 또 고치면 한 줄로 친다.
+ACTIVITY_LOCK = threading.Lock()
+ACTIVITY_KEEP = 2000
+ACTIVITY_MAX_BYTES = 600_000
+EDIT_QUIET = 1800
+_LAST_EDIT = {}
+
+
+def activity_path() -> str:
+    return os.path.join(os.path.dirname(UI_STATE), "activity.jsonl")
+
+
+def log_activity(who, act, target="", text=""):
+    line = json.dumps({"at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), "who": who or "", "act": act,
+                       "id": target or "", "text": text or ""}, ensure_ascii=False)
+    try:
+        with ACTIVITY_LOCK:
+            path = activity_path()
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+            if os.path.getsize(path) > ACTIVITY_MAX_BYTES:   # 너무 길어지면 최근 것만 남긴다
+                with open(path, encoding="utf-8") as f:
+                    lines = f.read().splitlines()[-ACTIVITY_KEEP:]
+                atomic_write(path, ("\n".join(lines) + "\n").encode("utf-8"))
+    except OSError as e:
+        print(f"[warn] 최근 활동을 적지 못했습니다: {e}")
+
+
+def log_edit(who, pid, text="", now=None, act="edit"):
+    """시편 고치기 — 같은 사람이 같은 시편을 조용한 시간(30분) 안에 또 고치면 새 줄을 만들지 않는다.
+    act: 'edit'(시편) · 'lab'(컬러연구소 라이브러리 — pid 자리에 'lab')"""
+    now = time.time() if now is None else now
+    key = (who or "", act, pid)
+    with ACTIVITY_LOCK:
+        last = _LAST_EDIT.get(key, 0)
+        _LAST_EDIT[key] = now
+    if now - last >= EDIT_QUIET:
+        log_activity(who, act, pid, text)
+
+
+def read_activity(limit=400) -> list:
+    path = activity_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for ln in reversed(lines):
+        try:
+            x = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(x, dict):
+            out.append({k: str(x.get(k) or "") for k in ("at", "who", "act", "id", "text")})
+        if len(out) >= limit:
+            break
+    return out
 
 
 # ---------------------------------------------------------------- handler
@@ -2629,8 +2885,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _access_ok(self) -> bool:
         """Cloudflare Access 뒤에 있을 때, 인증된 요청만 통과시킨다.
-        (Access를 꺼먹거나 잘못 설정해도 앱이 인터넷에 그냥 열리지 않게 하는 안전장치)"""
-        if self._lan_client() and lan_pin():
+        (Access를 꺼먹거나 잘못 설정해도 앱이 인터넷에 그냥 열리지 않게 하는 안전장치)
+        통과하면 누구인지(터널 이메일 · LAN 개인 PIN)도 이 요청에 적어 둔다 — who() 가 읽는다."""
+        self._verified_email = ""    # 요청마다 새로 (같은 처리기를 다시 써도 앞 요청 값이 남지 않게)
+        self._lan_user = ""
+        if self._lan_client() and lan_pin_on():
             return self._lan_cookie_ok()   # 같은 네트워크의 다른 기기: PIN 쿠키 (PIN이 없으면 아래 예전 규칙)
         if not CFG.get("requireCfAccess"):
             return True
@@ -2652,22 +2911,51 @@ class Handler(BaseHTTPRequestHandler):
             have = have if isinstance(have, list) else [have]
             if not set(map(str, have)) & set(map(str, allowed)):
                 return False
-        want_mail = (CFG.get("cfAccessEmail") or "").strip().lower()
-        if want_mail and (payload.get("email") or "").strip().lower() != want_mail:
+        mail = (payload.get("email") or "").strip().lower()
+        want = access_emails()
+        if want and mail not in want:
             return False
+        self._verified_email = mail
         return True
 
     def _lan_client(self) -> bool:
         """LAN 모드에서 이 맥(루프백)이나 터널이 아니라 같은 네트워크의 다른 기기가 바로 들어온 요청."""
         return LAN_MODE and not is_loopback((self.client_address or ("",))[0])
 
-    def _lan_cookie_ok(self) -> bool:
-        want = lan_token()
+    def _cookies(self, name) -> list:
+        out = []
         for part in (self.headers.get("Cookie") or "").split(";"):
             k, _, v = part.strip().partition("=")
-            if k == LAN_COOKIE and hmac.compare_digest(v.encode(), want.encode()):
+            if k == name:
+                out.append(v.strip())
+        return out
+
+    def _lan_cookie_ok(self) -> bool:
+        shared = lan_token() if lan_pin() else ""
+        people = [(name, lan_user_token(name, pin)) for name, pin in lan_users()]
+        for v in self._cookies(LAN_COOKIE):
+            if shared and hmac.compare_digest(v.encode(), shared.encode()):
                 return True
+            for name, tok in people:
+                if hmac.compare_digest(v.encode(), tok.encode()):
+                    self._lan_user = name
+                    return True
         return False
+
+    def who(self) -> dict:
+        """이 요청을 보낸 사람 — {name, via, locked, email}.
+        via: tunnel(Access 이메일) · pin(LAN 개인 PIN) · pick(화면에서 고른 이름) · ''(모름)"""
+        mail = getattr(self, "_verified_email", "")
+        if mail:
+            return {"name": user_by_email(mail) or mail, "via": "tunnel", "locked": True, "email": mail}
+        lan_user = getattr(self, "_lan_user", "")
+        if lan_user:
+            return {"name": lan_user, "via": "pin", "locked": True, "email": ""}
+        picked = self._cookies(WHO_COOKIE)
+        name = clean_name(unquote(picked[0])) if picked else ""
+        if name in protected_names() and not self._is_local_direct():
+            name = ""     # 로그인으로만 쓰는 이름을 다른 기기에서 고른 쿠키는 무시
+        return {"name": name, "via": "pick" if name else "", "locked": False, "email": ""}
 
     def _lan_page(self, err="", code=200):
         nxt = urlparse(self.path).path if self.command == "GET" else "/"
@@ -2677,7 +2965,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _deny(self):
         """접근 거절. LAN PIN을 쓰는 같은 네트워크 기기면 화면 요청에는 PIN 입력 페이지를 보여 준다."""
-        if self._lan_client() and lan_pin():
+        if self._lan_client() and lan_pin_on():
             p = urlparse(self.path).path
             if self.command == "GET" and not p.startswith(("/api/", "/img/", "/proposal-img/")):
                 return self._lan_page()
@@ -2685,7 +2973,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.error(403, "Cloudflare Access 인증이 필요합니다")
 
     def _lan_login(self):
-        if not (self._lan_client() and lan_pin()):
+        if not (self._lan_client() and lan_pin_on()):
             return self._send(303, b"", extra={"Location": "/"})
         ip, now = self.client_address[0], time.time()
         with _LAN_GUARD:
@@ -2696,11 +2984,19 @@ class Handler(BaseHTTPRequestHandler):
         pin, nxt = (form.get("pin") or [""])[0], (form.get("next") or ["/"])[0]
         if not nxt.startswith("/") or nxt.startswith("//"):
             nxt = "/"
-        if hmac.compare_digest(pin.encode("utf-8"), lan_pin().encode("utf-8")):
+        token = ""
+        if lan_pin() and hmac.compare_digest(pin.encode("utf-8"), lan_pin().encode("utf-8")):
+            token = lan_token()
+        else:   # 개인 PIN — 맞는 사람으로 (이름이 저절로 정해진다)
+            for name, upin in lan_users():
+                if hmac.compare_digest(pin.encode("utf-8"), upin.encode("utf-8")):
+                    token = lan_user_token(name, upin)
+                    break
+        if token:
             with _LAN_GUARD:
                 _LAN_FAILS.pop(ip, None)
             return self._send(303, b"", extra={"Location": nxt, "Set-Cookie":
-                              f"{LAN_COOKIE}={lan_token()}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict"})
+                              f"{LAN_COOKIE}={token}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict"})
         with _LAN_GUARD:
             fails += 1
             _LAN_FAILS[ip] = (fails, now + 60 if fails >= 5 else 0)
@@ -2884,13 +3180,20 @@ class Handler(BaseHTTPRequestHandler):
                         info["error"] = str(e)
                 return self.json(info)
             if p == "/api/ui":
+                who = self.who()["name"]
                 if os.path.exists(UI_STATE):
                     try:
                         with open(UI_STATE, encoding="utf-8") as f:
-                            return self.json({"ok": True, "state": json.load(f)})
+                            return self.json({"ok": True, "state": ui_state_for(json.load(f), who), "who": who})
                     except Exception as e:
-                        return self.json({"ok": True, "state": {}, "error": str(e)})
-                return self.json({"ok": True, "state": {}})
+                        return self.json({"ok": True, "state": {}, "who": who, "error": str(e)})
+                return self.json({"ok": True, "state": {}, "who": who})
+            if p == "/api/me":
+                return self.json({"ok": True, **self.who(), "users": [u["name"] for u in cfg_users()],
+                                  "known": known_people(), "here": self._is_local_direct(),
+                                  "protected": sorted(protected_names())})
+            if p == "/api/activity":
+                return self.json({"ok": True, "items": read_activity()})
             if p == "/api/patterns":
                 pats, errs = load_all()
                 return self.json({"ok": True, "patterns": pats, "errors": errs, "dataRoot": DATA})
@@ -2991,6 +3294,24 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p.startswith("/api/lab/"):
                 return self._lab("PUT", p, {}, self._lab_body())
+            if p == "/api/me":
+                try:
+                    body = json.loads(self.read_body() or b"{}")
+                except ValueError:
+                    return self.error(400, "JSON 형식 오류")
+                me = self.who()
+                if me["locked"]:
+                    return self.json({"ok": False, **me, "error": "로그인(이메일 · 개인 PIN)으로 정해진 이름이라 여기서 바꿀 수 없어요"}, 409)
+                raw_name = body.get("name") if isinstance(body, dict) else None
+                name = clean_name(raw_name)
+                if not name and isinstance(raw_name, str) and raw_name.strip():
+                    return self.error(400, f"이름은 {NAME_MAX}자까지, 따옴표 · <> · 역슬래시 없이 적어 주세요")
+                if name in protected_names() and not self._is_local_direct():
+                    return self.error(403, f"'{name}'은(는) 로그인(이메일 · 개인 PIN)으로만 쓰는 이름이에요")
+                cookie = (f"{WHO_COOKIE}={quote(name, safe='')}; Path=/; Max-Age={31536000 if name else 0}; "
+                          "HttpOnly; SameSite=Strict")
+                out = {"ok": True, "name": name, "via": "pick" if name else "", "locked": False, "email": ""}
+                return self._send(200, json.dumps(out, ensure_ascii=False).encode("utf-8"), extra={"Set-Cookie": cookie})
             if p == "/api/ui":
                 raw = self.read_body()
                 try:
@@ -3007,12 +3328,13 @@ class Handler(BaseHTTPRequestHandler):
                                 cur = json.load(f)
                         except Exception:
                             cur = {}
+                    who = self.who()["name"]
                     try:
-                        merged = merge_ui_state(cur, body)
+                        merged = merge_ui_state(cur, body, who)
                     except UIStateConflict as e:
                         return self.error(409, str(e))
                     atomic_write(UI_STATE, json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8"))
-                return self.json({"ok": True, "state": merged})
+                return self.json({"ok": True, "state": ui_state_for(merged, who), "who": who})
             if p.startswith("/api/patterns/"):
                 pid = p[len("/api/patterns/"):].strip("/")
                 return self.save_pattern(pid)
@@ -3077,6 +3399,7 @@ class Handler(BaseHTTPRequestHandler):
             v = vs[0]
             if added or updated:
                 stamp_doc(doc)
+                _put_name(doc, "updatedBy", self.who()["name"])   # DB에서 가져오기를 누른 사람
                 with open(path, encoding="utf-8") as f:
                     old = f.read()
                 atomic_write(os.path.join(BACKUP, f"{pid}.{now_stamp()}.json"), old.encode("utf-8"))
@@ -3200,6 +3523,9 @@ class Handler(BaseHTTPRequestHandler):
                                               "error": "미리보기 이후 시편·잉크 연결·DB가 바뀌었습니다 — 다시 미리보기 하세요"
                                               if seen_hash else "DB 반영 전에 미리보기를 먼저 확인하세요"}, 409)
                         res = apply_push(project, code, doc, plan)
+                        log_activity(self.who()["name"], "push", pid,
+                                     f"{project or ''} {code or ''} · 고침 {res.get('updated', 0)} · 추가 {res.get('inserted', 0)}"
+                                     + (f" · 옮김 {res['moved']}" if res.get("moved") else ""))
                         return self.json({"ok": True, **res, "skipped": len(plan["skipped"])})
                 except Exception as e:
                     return self.error(500, str(e))
@@ -3248,11 +3574,16 @@ class Handler(BaseHTTPRequestHandler):
                             res = rename_db_rows(old_key, new_key)
                         doc.pop("renamedFrom", None)
                         stamp_doc(doc)
+                        _put_name(doc, "updatedBy", self.who()["name"])
+                        if mode == "rename":
+                            now_code = (doc.get("pattern") or {}).get("code") or ""
+                            log_activity(self.who()["name"], "rename-db", pid, f"{rf.get('code') or ''} → {now_code}")
                         with open(path, encoding="utf-8") as f:
                             old = f.read()
                         atomic_write(os.path.join(BACKUP, f"{pid}.{now_stamp()}.json"), old.encode("utf-8"))
                         atomic_write(path, json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8"))
-                        return self.json({"ok": True, "savedAt": doc["updatedAt"], "rev": doc["rev"], **res})
+                        return self.json({"ok": True, "savedAt": doc["updatedAt"], "rev": doc["rev"],
+                                          "updatedBy": doc.get("updatedBy") or "", **res})
                 except ValueError as e:
                     return self.error(400, str(e))
 
@@ -3321,9 +3652,15 @@ class Handler(BaseHTTPRequestHandler):
                         os.makedirs(dst_dir, exist_ok=True)
                         shutil.copy2(src, os.path.join(dst_dir, os.path.basename(src)))
                         copied.append(f"{pid}/{os.path.basename(src)}")
+                    me = self.who()["name"]
                     doc["_snapshot"] = {"createdAt": now_stamp(), "images": len(copied), "missing": missing}
+                    if me:
+                        doc["_snapshot"]["createdBy"] = me     # 확정한 사람 (서버가 정한다)
                     atomic_write(os.path.join(d, "proposal.json"),
                                  json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8"))
+                log_activity(me, "confirm", os.path.basename(d),
+                             " ".join(x for x in (str(doc.get("docNo") or ""), f"Rev.{doc.get('rev') or '0'}",
+                                                  str(doc.get("title") or "")) if x))
                 return self.json({"ok": True, "path": os.path.join(d, "proposal.json"),
                                   "slug": os.path.basename(d), "images": len(copied), "missing": missing})
             if p.startswith("/api/proposals/") and p.endswith("/feedback"):
@@ -3341,7 +3678,8 @@ class Handler(BaseHTTPRequestHandler):
                     with open(path, encoding="utf-8") as f:
                         doc = json.load(f)
                     try:
-                        fb = set_feedback(doc, str(body.get("key") or ""), str(body.get("status") or ""), body.get("note"))
+                        fb = set_feedback(doc, str(body.get("key") or ""), str(body.get("status") or ""), body.get("note"),
+                                          self.who()["name"])
                     except ValueError as e:
                         return self.error(400, str(e))
                     atomic_write(path, json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8"))
@@ -3381,6 +3719,9 @@ class Handler(BaseHTTPRequestHandler):
                     move_to_trash(os.path.join(IMAGES, pid), pid + "_images")
                     move_to_trash(os.path.join(ORIG, pid), pid + "_orig")      # 업로드 원본도 함께 (남으면 그 이름을 다시 못 씀)
                     shutil.rmtree(os.path.join(THUMBS, pid), ignore_errors=True)   # 다시 만들 수 있는 캐시
+                cur = cur if isinstance(cur, dict) else {}
+                log_activity(self.who()["name"], "delete", pid,
+                             " ".join(x for x in (str(cur.get("project") or ""), str((cur.get("pattern") or {}).get("code") or "")) if x))
                 return self.json({"ok": True})
             if p.startswith("/api/image/"):
                 parts = p[len("/api/image/"):].strip("/").split("/")
@@ -3416,9 +3757,14 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             return pccs_api.get_index(folder)
 
+        me = self.who()["name"]
         ctx = {"data": DATA, "backup": BACKUP, "patterns": lambda: load_all()[0], "worklog": worklog,
-               "rev": (self.headers.get("X-Base-Rev") or "").strip()}
+               "rev": (self.headers.get("X-Base-Rev") or "").strip(), "who": me}
         code, obj = lab_api.handle(method, p, query, body or {}, ctx)
+        if method != "GET" and code == 200 and isinstance(obj, dict) and obj.get("savedAt"):
+            # 라이브러리(잉크 · 바탕 · 시료 · 보정 프로필)를 저장했다 — 이어서 고친 건 한 줄로(30분 쉬면 새 줄)
+            what = "보정 프로필" if p.startswith("/api/lab/profile/") else "잉크 · 바탕 · 시료 라이브러리"
+            log_edit(me, "lab", what, act="lab")
         return self.json(obj, code)
 
     # ---------- handlers
@@ -3433,9 +3779,11 @@ class Handler(BaseHTTPRequestHandler):
         base_rev = (self.headers.get("X-Base-Rev") or "").strip()
         if base_rev == cur_rev:
             return False
-        msg = ("다른 곳에서 먼저 저장되었습니다" if base_rev
+        by = cur.get("updatedBy") if isinstance(cur, dict) and isinstance(cur.get("updatedBy"), str) else ""
+        by = "" if by == self.who()["name"] else by     # 내가 다른 창에서 저장한 것은 '다른 곳'
+        msg = ((f"{by}님이 먼저 저장했습니다" if by else "다른 곳에서 먼저 저장되었습니다") if base_rev
                else "버전 정보 없이 기존 시편을 바꿀 수 없습니다 — 새로고침 후 다시 시도하세요")
-        self.json({"ok": False, "conflict": True, "message": msg, "current": cur}, 409)
+        self.json({"ok": False, "conflict": True, "message": msg, "by": by, "current": cur}, 409)
         return True
 
     def read_body(self) -> bytes:
@@ -3520,10 +3868,13 @@ class Handler(BaseHTTPRequestHandler):
         # 만든 날은 서버가 정한다 — 새 파일이면 지금, 있던 파일이면 처음 값 그대로.
         #   (예전에는 앱으로 만든 시편에 만든 날이 없어 목차의 '이번 달 추가'가 늘 0이었고,
         #    복제한 시편은 원본의 만든 날을 그대로 들고 왔다)
-        if prev is None and not os.path.exists(src_path):
+        new_file = prev is None and not os.path.exists(src_path)
+        if new_file:
             doc["createdAt"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
         elif isinstance(prev, dict) and prev.get("createdAt"):
             doc["createdAt"] = prev["createdAt"]
+        me = self.who()["name"]
+        stamp_people(doc, prev, me, new_file)   # 누가 만들고 고쳤는지 (보낸 값은 무시)
         warns = reference_warnings(doc)   # 디스크를 건드리기 전에 계산 (여기서 실패하면 파일은 그대로)
         stamp_doc(doc)
         if prev is not None or os.path.exists(src_path):
@@ -3547,9 +3898,19 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             removed = []
             print(f"[warn] gc 실패 {pid}: {e}")
+        label = " ".join(x for x in (str(doc.get("project") or ""), str((doc.get("pattern") or {}).get("code") or "")) if x)
+        if new_file:
+            log_activity(me, "create", pid, label)
+        elif rename_from:
+            log_activity(me, "rename", pid, f"{rename_from} → {pid}")
+        else:
+            log_edit(me, pid, label)
         return self.json({"ok": True, "id": pid, "savedAt": doc["updatedAt"], "rev": doc["rev"], "warnings": warns,
                           "removedImages": removed, "renamedFrom": doc.get("renamedFrom"),
-                          "createdAt": doc.get("createdAt") or ""})
+                          "createdAt": doc.get("createdAt") or "",
+                          "createdBy": doc.get("createdBy") or "", "updatedBy": doc.get("updatedBy") or "",
+                          "varBy": {str(v.get("id")): v.get("createdBy") or "" for v in doc.get("variations") or []
+                                    if isinstance(v, dict)}})
 
     def serve_thumb(self, pid, name, w, base=None, cache_dir=None, cache="max-age=604800"):
         """카드용 축소본. 큰 원본을 브라우저가 급하게 줄이면 무아레가 생겨서 미리 Lanczos로 줄여 캐시한다.
@@ -3762,13 +4123,20 @@ if __name__ == "__main__":
         mode = "Cloudflare Access 인증 필수" if CFG.get("requireCfAccess") else "인증 없음 (위험)"
         print(f"  터널    https://{tunnel_hosts[0]}   ({mode})")
     if bind_addr == "0.0.0.0":
-        how = ("PIN 필요" if lan_pin() else
+        how = ("PIN 필요" if lan_pin_on() else
                "막힘 — Access가 켜져 있음 · config.json의 lanPin으로 PIN 접속 허용" if CFG.get("requireCfAccess") else
                "인증 없음 (위험) — 같은 네트워크 누구나 읽고 고칠 수 있음 · config.json에 lanPin을 넣으세요")
         for ip in sorted(lan_ips):
             print(f"  외부    http://{ip}:{PORT}   (같은 네트워크 · {how})")
     else:
         print("  외부    꺼짐  (다른 기기에서 열려면 --lan)")
+    people = cfg_users()
+    if people:
+        n_pin = sum(1 for u in people if u["pin"])
+        n_mail = sum(1 for u in people if u["email"])
+        print(f"  사용자  {len(people)}명 (개인 PIN {n_pin} · 이메일 {n_mail}) — 나머지는 화면 위 '나'에서 이름을 고릅니다")
+    for w in users_warnings():
+        print(f"  [주의]  {w}")
     print("  종료    Ctrl+C  (또는 이 창을 닫기)")
     print("=" * 54)
 

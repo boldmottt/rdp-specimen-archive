@@ -6,7 +6,7 @@
  *
  * 되돌리기: detail.js 의 [이력] 버튼과 이 파일·history-rules.js 를 지우면 된다.
  */
-import { App, apiGet, apiPost, apiPut, byId, clone, confirmDialog, esc, fmtDate, markSaved, revOf, toast } from "./core.js";
+import { App, apiGet, apiPost, apiPut, byId, clone, confirmDialog, conflictText, esc, fmtDate, markSaved, revOf, toast } from "./core.js";
 import { historyRows, stampText } from "./history-rules.js";
 
 const SHOW = 6;   // 한 줄에 바로 보여 줄 변경 수(나머지는 '외 N개'를 눌러 펼친다)
@@ -23,7 +23,7 @@ function rowHTML(row, i) {
   const miss = row.missingImages.length
     ? `<div class="hi-note">이 버전의 사진 ${row.missingImages.length}장은 지금 없습니다 — 휴지통에 있으면 되살리고, 없으면 빼고 되돌립니다</div>` : "";
   return `<li class="hi-row">
-      <div class="hi-top"><span class="hi-when">${esc(whenText(row))} 저장</span>
+      <div class="hi-top"><span class="hi-when">${esc(whenText(row))} 저장${row.savedBy ? ` · <b class="hi-who">${esc(row.savedBy)}</b>` : ""}</span>
         <button type="button" class="btn-line hi-restore" data-restore="${i}" title="이 저장이 일어나기 전 상태로 되돌립니다">이 저장 전으로</button></div>
       <ul class="hi-ch">${ch.map((c, k) => `<li${k >= SHOW ? ' class="hi-hide" hidden' : ""}>${esc(c)}</li>`).join("")}</ul>${more}${miss}
     </li>`;
@@ -77,7 +77,7 @@ export async function openHistory(pid, onRestored) {
       onRestored(saved);
     } catch (e) {
       b.disabled = false;
-      toast(e.status === 409 ? "다른 곳에서 먼저 저장됐습니다 — 새로고침 후 다시 해 주세요" : "되돌리지 못했습니다: " + e.message, 4000);
+      toast(e.status === 409 ? conflictText(e) + " — 새로고침 후 다시 해 주세요" : "되돌리지 못했습니다: " + e.message, 4000);
     }
   }));
 }
