@@ -13,6 +13,7 @@ import { renderReport } from "./report-page.js";
 import { E, closeEditor, newDoc, openEditor, renderDrawer, saveDraft, syncTabs } from "./editor.js";
 import { bindCrop, closeCrop } from "./crop.js";
 import { draftHasContent } from "./worklog-draft.js";
+import { ART } from "./icons.js";
 
 /* ---------------- router ---------------- */
 // 목차 스크롤 위치 — 상세를 보고 [← 목차]·Esc로 돌아오면 보던 자리로 (전에는 맨 위로 튕겼다)
@@ -235,7 +236,7 @@ async function boot() {
       toast("동기화 충돌/깨진 파일 " + data.errors.length + "건 — 콘솔 확인");
     }
   } catch (e) {
-    $("#view").innerHTML = `<div class="wrap"><div class="empty-state"><h2>서버에 연결할 수 없습니다</h2>
+    $("#view").innerHTML = `<div class="wrap"><div class="empty-state">${ART.offline}<h2>서버에 연결할 수 없습니다</h2>
         <p>터미널에서 <code>python3 server.py</code> 를 실행하거나, 폴더의 <b>RDP Archive.command</b> 를 더블클릭하세요.</p>
         <p style="font-size:12px;color:#8d9198">${esc(e.message)}</p></div></div>`;
     return;

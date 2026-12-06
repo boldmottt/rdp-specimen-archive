@@ -2404,6 +2404,30 @@ def _bake_img(pid, name, w=480) -> str:
         return ""
 
 
+LOGO_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml",
+             ".webp": "image/webp", ".gif": "image/gif"}
+
+
+def logo_data_uri() -> str:
+    """회사 로고(config.logo, web/ 안의 파일)를 data: URL 로 — 보기 전용 파일 · PIN 화면은 서버 없이 열려도 보여야 한다.
+    없거나 · web/ 밖이거나 · 512KB 보다 크면 '' (로고 없이 이름만)."""
+    src = str(CFG.get("logo", "/brand/company-logo.png") or "")
+    if not src.startswith("/") or src.startswith("//"):
+        return ""
+    root = os.path.realpath(WEB)
+    path = os.path.realpath(os.path.join(root, src.lstrip("/")))
+    mime = LOGO_MIME.get(os.path.splitext(path)[1].lower())
+    if not mime or not path.startswith(root + os.sep):
+        return ""
+    try:
+        if os.path.getsize(path) > 512 * 1024:
+            return ""
+        with open(path, "rb") as f:
+            return f"data:{mime};base64," + base64.b64encode(f.read()).decode("ascii")
+    except OSError:
+        return ""
+
+
 def find_chrome() -> str:
     """PDF 를 만들 Chrome 계열 브라우저 (config.chromePath 가 먼저)."""
     cands = [str(CFG.get("chromePath") or ""),
@@ -2459,7 +2483,8 @@ def bake(audience="internal", ids=None, pdf=True) -> dict:
             note = f"고른 {len(docs)}개만"
         baked_at = datetime.now().strftime("%Y-%m-%d %H:%M")
         html = bake_mod.build_html(docs, _bake_img, audience=audience, brand=CFG.get("brand", "RDP"),
-                                   company=CFG.get("company", ""), baked_at=baked_at, scope_note=note)
+                                   company=CFG.get("company", ""), baked_at=baked_at, scope_note=note,
+                                   logo=logo_data_uri())
         base = BAKE_NAMES[audience] + ("-선택" if ids else "")
         folder = bake_dir()
         hp = os.path.join(folder, base + ".html")
@@ -2633,17 +2658,103 @@ LAN_COOKIE = "rdp_lan"
 _LAN_KEY = None
 _LAN_FAILS = {}            # ip -> (틀린 횟수, 잠금 풀리는 시각)
 _LAN_GUARD = threading.Lock()
+# 같은 네트워크 PIN 화면 — Juice 시안 B. 서버 밖 자원 없이(글꼴은 시스템 글꼴, 로고는 data: URL) 열린다.
+# {{이름}} 자리는 _lan_page 가 한 번에 채운다 (넣는 값 안의 {{…}} 는 다시 바꾸지 않는다).
 LAN_PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>RDP 아카이브 PIN</title>
-<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f4f0;
-font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#141517}}
-form{{background:#fff;padding:28px;border-radius:14px;box-shadow:0 4px 24px rgba(0,0,0,.08);display:grid;gap:12px;width:min(300px,86vw)}}
-input{{font-size:20px;padding:10px 12px;border:1px solid #d6d3cc;border-radius:8px;letter-spacing:.2em}}
-button{{font-size:15px;padding:11px;border:0;border-radius:8px;background:#141517;color:#fff;cursor:pointer}}
-small{{color:#8d9198}}.err{{color:#b4442b;font-size:13px;margin:0}}</style></head><body>
-<form method="post" action="/lan-login"><b>RDP 시편 아카이브</b><small>같은 네트워크 접속 PIN을 입력하세요</small>
-<input name="pin" type="password" inputmode="numeric" autocomplete="current-password" autofocus required aria-label="PIN">
-<input type="hidden" name="next" value="{next}">{err}<button>들어가기</button></form></body></html>"""
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{{TITLE}} — PIN 입력</title>
+<style>
+:root{--bg:#FAFAFA;--card:#FFFFFF;--ink:#111111;--muted:#66666B;--line:#E4E4E7;--accent:#EE7606;--accent-hover:#D96900;--accent-text:#B85A00;--radius:10px;--font:"Apple SD Gothic Neo", "Malgun Gothic", "맑은 고딕", -apple-system, BlinkMacSystemFont, sans-serif}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0;min-height:100%;background-color:var(--bg);color:var(--ink);font-family:var(--font);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+body{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 20px}
+.gate{width:100%;max-width:420px;display:flex;flex-direction:column;gap:20px;animation:riseIn 500ms cubic-bezier(0.22, 1, 0.36, 1) both}
+.brand{display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:0 2px}
+.brand-top{display:flex;align-items:center;gap:12px;width:100%}
+.brand-logo{height:22px;width:auto;display:block;object-fit:contain}
+.brand-divider{width:1px;height:14px;background-color:var(--line);flex-shrink:0}
+.brand-badge{font-size:12px;font-weight:600;color:var(--accent-text);letter-spacing:0.02em}
+.brand-title{margin:0;font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-0.03em;color:var(--ink)}
+.hairline{width:100%;height:1px;background-color:var(--line);transform-origin:left center;animation:drawLine 700ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both}
+.card{background-color:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:32px 28px 28px}
+.card.shake{animation:cardShake 300ms ease-in-out}
+.form{display:flex;flex-direction:column}
+.field-label{display:block;font-size:15px;line-height:1.45;font-weight:600;color:var(--ink);margin-bottom:12px;letter-spacing:-0.01em}
+.pin-input{width:100%;height:52px;padding:0 16px;font-family:var(--font);font-size:20px;font-weight:600;letter-spacing:0.28em;color:var(--ink);background-color:var(--card);border:1px solid var(--line);border-radius:var(--radius);transition:border-color 150ms ease, background-color 150ms ease;appearance:none;-webkit-appearance:none}
+.pin-input::placeholder{color:#B4B4BC;letter-spacing:0.2em;font-weight:400}
+.pin-input:focus{border-color:var(--ink);outline:2px solid var(--ink);outline-offset:2px}
+.pin-input.has-error{border-color:var(--accent-text)}
+.status-msg{margin:10px 0 0;min-height:20px;font-size:13.5px;line-height:1.45;font-weight:500;color:var(--accent-text);display:none}
+.status-msg.visible{display:block;animation:fadeIn 180ms ease both}
+.submit-btn{margin-top:20px;width:100%;height:52px;border:none;border-radius:var(--radius);background-color:var(--accent);color:#FFFFFF;font-family:var(--font);font-size:16px;font-weight:600;letter-spacing:-0.01em;cursor:pointer;transition:background-color 150ms ease, transform 120ms ease, opacity 150ms ease}
+.submit-btn:hover{background-color:var(--accent-hover)}
+.submit-btn:active{transform:translateY(1px)}
+.submit-btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.card-note{margin-top:22px;padding-top:18px;border-top:1px solid var(--line);font-size:13.5px;line-height:1.55;color:var(--muted);word-break:keep-all}
+.card-note p{margin:0}
+.card-note strong{color:var(--ink);font-weight:600}
+.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 2px;font-size:12.5px;color:var(--muted)}
+@keyframes riseIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@keyframes drawLine{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes cardShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}55%{transform:translateX(6px)}80%{transform:translateX(-3px)}}
+@media (max-width: 480px){
+  body{padding:20px 16px;justify-content:flex-start;padding-top:12vh}
+  .brand-title{font-size:23px}
+  .card{padding:26px 20px 22px}
+  .pin-input,.submit-btn{height:50px}
+}
+@media (prefers-reduced-motion: reduce){
+  .gate,.hairline,.card.shake,.status-msg.visible{animation:none}
+}
+</style></head><body>
+<main class="gate">
+  <header class="brand">
+    <div class="brand-top">{{LOGO}}<span class="brand-badge">사내 네트워크 전용</span></div>
+    <h1 class="brand-title">{{TITLE}}</h1>
+    <div class="hairline" aria-hidden="true"></div>
+  </header>
+  <section class="card{{SHAKE}}" aria-label="PIN 입력">
+    <form class="form" method="post" action="/lan-login">
+      <label class="field-label" for="pin">같은 네트워크 접속 PIN을 입력하세요</label>
+      <input class="pin-input{{ERRCLS}}" id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password"
+             placeholder="••••" aria-describedby="pinError pinNote" required autofocus>
+      <input type="hidden" name="next" value="{{NEXT}}">
+      <p class="status-msg{{ERRCLS_MSG}}" id="pinError" role="alert">{{ERR}}</p>
+      <button class="submit-btn" type="submit">들어가기</button>
+    </form>{{NOTE}}
+  </section>
+  <footer class="foot"><span>인증 후 이 기기에서 30일간 기억</span><span>{{FOOT}}</span></footer>
+</main>
+</body></html>"""
+
+
+def lan_page_html(nxt="/", err="") -> str:
+    """PIN 화면 HTML. 공용 · 개인 PIN 중 무엇을 받는지에 따라 아래 안내가 달라진다."""
+    brand = str(CFG.get("brand", "RDP") or "RDP")
+    logo = logo_data_uri()
+    shared, personal = bool(lan_pin()), bool(lan_users())
+    if shared and personal:
+        note = ("<strong>공용 PIN</strong>이나 <strong>내 개인 PIN</strong> 둘 다 사용할 수 있습니다. "
+                "개인 PIN을 입력하면 이름이 자동으로 정해집니다.")
+    elif personal:
+        note = "<strong>내 개인 PIN</strong>을 입력하면 이름이 자동으로 정해집니다."
+    else:
+        note = ""
+    alt = str(CFG.get("company", "") or brand)
+    vals = {
+        "TITLE": html_escape(f"{brand} 시편 아카이브"),
+        "LOGO": (f'<img class="brand-logo" src="{logo}" alt="{html_escape(alt, quote=True)}">'
+                 '<span class="brand-divider" aria-hidden="true"></span>') if logo else "",
+        "NEXT": html_escape(nxt, quote=True),
+        "ERR": html_escape(err),
+        "ERRCLS": " has-error" if err else "",
+        "ERRCLS_MSG": " visible" if err else "",
+        "SHAKE": " shake" if err else "",
+        "NOTE": f'\n    <div class="card-note" id="pinNote"><p>{note}</p></div>' if note else "",
+        "FOOT": html_escape(f'{brand} {CFG.get("brandSub", "SPECIMEN ARCHIVE")}'.strip()),
+    }
+    return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: vals[m.group(1)], LAN_PAGE)
 
 
 def lan_pin() -> str:
@@ -2959,9 +3070,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _lan_page(self, err="", code=200):
         nxt = urlparse(self.path).path if self.command == "GET" else "/"
-        body = LAN_PAGE.format(next=html_escape(nxt, quote=True),
-                               err=f'<p class="err">{html_escape(err)}</p>' if err else "")
-        self._send(code, body.encode("utf-8"), "text/html; charset=utf-8")
+        self._send(code, lan_page_html(nxt, err).encode("utf-8"), "text/html; charset=utf-8")
 
     def _deny(self):
         """접근 거절. LAN PIN을 쓰는 같은 네트워크 기기면 화면 요청에는 PIN 입력 페이지를 보여 준다."""

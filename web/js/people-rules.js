@@ -137,6 +137,26 @@ export function groupByDay(items) {
   return out;
 }
 
+/**
+ * 활동 줄의 '무엇' — {code: 고정폭 글꼴로 보일 코드, label: 그 뒤의 설명}
+ * 확정: 'P-1 Rev.0 제목' → P-1 · 'Rev.0 제목' / DB로 보냄: 'P W01 · 고침 1 · 추가 0' → P W01 · '고침 1 · 추가 0'
+ * 컬러연구소: 설명만 / 그 밖(새 시편 · 고침 · ID 바꿈 · 지움 …): 글자 전체가 코드
+ */
+export function activityTarget(x) {
+  const text = t(x && x.text) || t(x && x.id);
+  if (!text) return { code: "", label: "" };
+  if (x.act === "lab") return { code: "", label: text };
+  if (x.act === "confirm") {
+    const i = text.indexOf(" ");
+    return i < 0 ? { code: text, label: "" } : { code: text.slice(0, i), label: text.slice(i + 1).trim() };
+  }
+  if (x.act === "push") {
+    const [code, ...rest] = text.split(" · ");
+    return { code: code.trim(), label: rest.join(" · ").trim() };
+  }
+  return { code: text, label: "" };
+}
+
 /** 활동이 가리키는 화면 — 시편이면 그 시편, 확정이면 그 확정본, 컬러연구소면 그 화면, 지운 것은 없음('') */
 export function activityHref(x) {
   if (!x || !t(x.id) || x.act === "delete") return "";

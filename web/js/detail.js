@@ -18,6 +18,7 @@ import { loadMixCheck, loadWorklogs } from "./worklog-link.js";
 import { loadProposalHistory } from "./feedback.js";
 import { whoLines } from "./people-rules.js";
 import { fieldToken } from "./search.js";
+import { noPhotoHTML } from "./icons.js";
 import { compareList, inCompare, toggleCompareItem } from "./compare-page.js";
 import { openWorklogPicker } from "./from-worklog.js";
 import { bindRate, rateHTML } from "./rating.js";
@@ -387,7 +388,7 @@ export function renderDetail(pid, vid, override) {
         <div class="gallery">
           <div class="main" id="mainimg">${images.length ? `<img src="${imgUrl(imgPid, images[0])}" alt="${esc(p.pattern.code + " " + vName(v))}">`
             : pendingPhotos.length ? `<img src="${esc(pendingPhotos[0].url)}" alt="저장 전 사진">`
-            : (isNew ? '<div class="empty-new" id="newimgadd" role="button" tabindex="0"><span><b>사진을 먼저 넣어도 됩니다</b> — 클릭하거나 끌어다 놓으세요<br><small>파일명에서 시편 코드·컬러를 읽어 채웁니다 · 170:70 으로 저장</small></span></div>' : '<div class="empty" style="display:grid;place-items:center;height:100%;color:#8d9198;font-size:11px;letter-spacing:.1em">IMAGE N/A</div>')}</div>
+            : (isNew ? '<div class="empty-new" id="newimgadd" role="button" tabindex="0"><span><b>사진을 먼저 넣어도 됩니다</b> — 클릭하거나 끌어다 놓으세요<br><small>파일명에서 시편 코드·컬러를 읽어 채웁니다 · 170:70 으로 저장</small></span></div>' : noPhotoHTML("empty"))}</div>
           ${isNew ? `<input type="file" id="newimgfile" accept="image/*" hidden>
             <div class="new-imgrow"><button type="button" class="mini-btn" id="newimgbtn">+ 사진 추가</button>
             ${pendingPhotos.length ? `<span class="muted">${pendingPhotos.length}장 — 저장하면 함께 올라갑니다</span>` : `<span class="muted">저장 전에도 넣을 수 있습니다</span>`}

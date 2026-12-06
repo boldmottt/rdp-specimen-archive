@@ -19,6 +19,7 @@ import {
 import { normDate } from "./csv-import.js";
 import { saveMany } from "./save-many.js";
 import { rateHTML } from "./rating.js";
+import { ART, statusChipHTML } from "./icons.js";
 
 const LS = { view: "rdp.view", sort: "rdp.tableSort", hidden: "rdp.tableHidden", seen: "rdp.tableSeen", dens: "rdp.density", group: "rdp.groupBy", kcols: "rdp.kanbanCols" };
 const load = (k, d) => { try { const x = JSON.parse(localStorage.getItem(k)); return x == null ? d : x; } catch (e) { return d; } };
@@ -142,7 +143,7 @@ function kcardHTML(p, v, names) {
   const img = v.images && v.images[0];
   const cur = str(v.status).trim();
   return `<div class="kcard" draggable="true" data-pid="${esc(p.id)}" data-vid="${esc(v.id)}">
-      ${img ? `<img src="${thumbUrl(p.id, img, 240)}" alt="" loading="lazy" draggable="false">` : `<div class="kc-noimg"></div>`}
+      ${img ? `<img src="${thumbUrl(p.id, img, 240)}" alt="" loading="lazy" draggable="false">` : `<div class="kc-noimg no-photo" role="img" aria-label="사진 없음">${ART.noPhoto}</div>`}
       <a class="kc-t" href="#/p/${encodeURIComponent(p.id)}/${encodeURIComponent(v.id)}" draggable="false"><b>${esc(p.pattern.code)}</b> ${esc(vName(v))}</a>
       <div class="kc-m">${esc([p.project, v.date].filter(Boolean).join(" · "))}</div>
       <div class="kc-foot">${rateHTML(p.id, v.id, true)}
@@ -156,7 +157,7 @@ function kanbanHTML(list, hitsOf) {
   const names = cols.map((c) => c.name);
   return `${toolsHTML(rows.length, "색")}
     <div class="kanban">${cols.map((c) => `<section class="kcol${c.name ? "" : " none"}" data-status="${esc(c.name)}">
-        <h3>${esc(c.label)} <span>${c.rows.length}</span>${!c.rows.length && VIEW.kcols.includes(c.name)
+        <h3>${statusChipHTML(c.name, esc(c.label))} <span>${c.rows.length}</span>${!c.rows.length && VIEW.kcols.includes(c.name)
           ? `<button type="button" class="kc-del" data-kcdel="${esc(c.name)}" title="직접 추가한 빈 칸 지우기" aria-label="${esc(c.name)} 칸 지우기">×</button>` : ""}</h3>
         <div class="kcol-body">${c.rows.map((r) => kcardHTML(r.p, r.v, names)).join("")}</div>
       </section>`).join("")}</div>`;

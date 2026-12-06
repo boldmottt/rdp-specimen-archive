@@ -1,6 +1,8 @@
 /* RDP 시편 아카이브 — 목차(카드 그리드) · 검색 · 선택 */
 import { $, $$, App, html, raw, apiGet, apiPost, apiPut, byId, confirmDialog, deriveId, esc, flushNewPhotos, fmtDate, imgUrl, inCart, layers, markSaved, normalizeDoc, paintDots, promptDialog, revOf, saveLS, saveSmart, thumbUrl, toast, toggleCart, vName, varOf } from "./core.js";
 import { renderCart } from "./proposal.js";
+// 아이콘 · 빈 화면 그림 (Juice 시안 '아이콘 · 그래픽 소스')
+import { ART, ICON } from "./icons.js";
 // 검색 문법은 search.js 한 곳에서만 해석한다 (tests/search.test.mjs 가 이 규칙을 검사한다)
 import { parseQuery, matchVars, tokenize, tagToken, withoutToken, tagCounts, fieldToken, hasToken, splitTagGroups, QUERY_HELP } from "./search.js";
 // 선택·일괄 편집·CSV (규칙은 bulk-rules.js, 화면은 bulk.js). 서로 import 하지 않고 데이터를 넘긴다.
@@ -159,7 +161,7 @@ function syncSearch() {
 function cardMedia(p, v) {
   const n = v && v.images && v.images.length ? v.images[0] : "";
   const vid = v ? v.id : "";
-  if (!n) return html`<div class="empty" data-vid="${vid}">IMAGE N/A</div>`;
+  if (!n) return html`<div class="empty no-photo" data-vid="${vid}" role="img" aria-label="사진 없음">${raw(ART.noPhoto)}</div>`;
   const full = imgUrl(p.id, n);
   const alt = [p.pattern.code, vName(v)].filter(Boolean).join(" ");
   return html`<img loading="lazy" data-vid="${vid}" src="${thumbUrl(p.id, n, 480)}" srcset="${thumbUrl(p.id, n, 480)} 480w, ${thumbUrl(p.id, n, 960)} 960w, ${full} 2400w" sizes="(max-width:760px) 94vw, (max-width:1180px) 44vw, 340px" onerror="this.onerror=null;this.removeAttribute('srcset');this.src='${full}'" alt="${alt}">`;
@@ -436,23 +438,23 @@ export function renderCatalog() {
             }).join("")}
           </div>
           <button class="tool" id="selall" title="지금 조건에 걸린 컬러만 제안서에 담기·빼기">${allIn ? `${hitCount}개 빼기` : `${hitCount}개 담기`}</button>
-          <button class="tool filtertoggle" id="filtertoggle" aria-controls="filterbar" aria-expanded="${filtersOpen ? "true" : "false"}" title="대표 제안차종·저장된 검색·태그 펼치기">필터 ▾${filterCount ? ` ${filterCount}` : ""}</button>
+          <button class="tool filtertoggle" id="filtertoggle" aria-controls="filterbar" aria-expanded="${filtersOpen ? "true" : "false"}" title="대표 제안차종·저장된 검색·태그 펼치기">${ICON.filter}필터 ▾${filterCount ? ` ${filterCount}` : ""}</button>
           <div class="more">
-            <button class="tool" id="morebtn" aria-haspopup="true" aria-expanded="false" aria-label="더보기">⋯</button>
-            <div class="menu" id="moremenu" hidden>
-              <button type="button" data-act="csv">CSV로 내보내기</button>
-              <button type="button" data-act="csvin">CSV 가져오기 (일괄 등록)</button>
-              <button type="button" data-act="sync">DB 동기화</button>
-              <button type="button" data-act="none">결과 빼기 (${hitCount}개)</button>
-              <button type="button" data-act="board">${App.project === "all" ? "컬러 보드 (대표 제안차종 선택)" : `${esc(App.project)} 컬러 보드`}</button>
-              <button type="button" data-act="fromwl">작업일지에서 새 시편</button>
-              <button type="button" data-act="report">개발 실적 보고서</button>
-              <button type="button" data-act="tidy">정리 도구</button>
-              <button type="button" data-act="bake">보기 전용 파일 (맥 꺼져도 보기)</button>
-              <button type="button" data-act="plates">동판 대장</button>
-              <button type="button" data-act="compare">나란히 비교</button>
-              <button type="button" data-act="activity">최근 활동 (누가 무엇을)</button>
-              <button type="button" data-act="help">검색 문법</button>
+            <button class="tool" id="morebtn" aria-haspopup="true" aria-expanded="false" aria-label="더보기" title="더보기">${ICON.more}</button>
+            <div class="menu menu-ico" id="moremenu" hidden>
+              <button type="button" data-act="csv">${ICON.csvOut}CSV로 내보내기</button>
+              <button type="button" data-act="csvin">${ICON.csvIn}CSV 가져오기 (일괄 등록)</button>
+              <button type="button" data-act="sync">${ICON.sync}DB 동기화</button>
+              <button type="button" data-act="none">${ICON.exclude}결과 빼기 (${hitCount}개)</button>
+              <button type="button" data-act="board">${ICON.board}${App.project === "all" ? "컬러 보드 (대표 제안차종 선택)" : `${esc(App.project)} 컬러 보드`}</button>
+              <button type="button" data-act="fromwl">${ICON.fromWorklog}작업일지에서 새 시편</button>
+              <button type="button" data-act="report">${ICON.report}개발 실적 보고서</button>
+              <button type="button" data-act="tidy">${ICON.tidy}정리 도구</button>
+              <button type="button" data-act="bake">${ICON.bake}보기 전용 파일 (맥 꺼져도 보기)</button>
+              <button type="button" data-act="plates">${ICON.plates}동판 대장</button>
+              <button type="button" data-act="compare">${ICON.compare}나란히 비교</button>
+              <button type="button" data-act="activity">${ICON.activity}최근 활동 (누가 무엇을)</button>
+              <button type="button" data-act="help">${ICON.help}검색 문법</button>
             </div>
           </div>
         </div>
@@ -471,7 +473,7 @@ export function renderCatalog() {
       ${selectionBarHTML()}
       ${list.length ? `<div id="vbody">${SHOW.on ? showHTML() : bodyHTML(list, (pid) => HITS.get(pid), cardHTML)}</div>`
       : `<div class="panel empty-wrap"><div class="empty">
-          <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
+          <span class="ic" aria-hidden="true">${ICON.search}</span>
           <div><h3>조건에 맞는 시편이 없어요</h3>
           <p>${(App.q || "").trim() || App.project !== "all" ? `걸린 조건을 하나씩 빼 보거나 모두 지워 보세요.` : "아직 등록한 시편이 없어요. 새 시편을 등록해 보세요."}</p></div>
           <div class="acts">${(App.q || "").trim() || App.project !== "all" ? `<button class="btn-line" type="button" id="empty-clear">조건 모두 지우기</button>` : ""}
@@ -622,6 +624,12 @@ export function renderCatalog() {
       const willOpen = moreMenu.hidden;
       moreMenu.hidden = !willOpen;
       moreBtn.setAttribute("aria-expanded", String(willOpen));
+      // 좁은 화면에서 [⋯]가 줄 맨 앞으로 내려가면 오른쪽에 맞춘 메뉴가 화면 왼쪽 밖으로 나갔다 — 그만큼 오른쪽으로 민다
+      if (willOpen) {
+        moreMenu.style.right = "";
+        const left = moreMenu.getBoundingClientRect().left;
+        if (left < 8) moreMenu.style.right = `${Math.round(left - 8)}px`;
+      }
     };
     // 바깥을 누르거나 Esc 면 닫힌다(한 번만 등록)
     if (!document._moreMenuBound) {
