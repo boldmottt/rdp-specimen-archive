@@ -672,6 +672,17 @@ textarea.inline-input{min-height:64px;resize:vertical}
 .ink-tags #ink-new{border:1px dashed var(--line-2);background:#fff;border-radius:999px;padding:3px 10px;font-size:11px;width:150px;color:var(--ink)}  /* 자리표시 '+ 정식명 또는 별칭'이 잘리지 않게 */
 .ink-tags #ink-new:focus{outline:none;border-style:solid;border-color:var(--ink)}
 .it-sep{width:1px;height:16px;background:var(--line-2);margin:0 2px}
+/* 잉크 태그 순서 바꾸기 — [순서 바꾸기]는 줄 끝, 바꾸는 동안은 점선 테두리 · 손잡이 점 · 끌 때 반투명 */
+.ink-tags #ink-sort{margin-left:auto}
+.ink-tags .it-hint{font-size:11px;color:var(--ink-3);margin-left:auto}
+.ink-tags .mini-btn:disabled{opacity:.4;cursor:default;background:var(--surface);border-color:var(--line-2);color:var(--ink-2)}
+.ink-tags .it-done{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:600}
+.ink-tags .it-done:hover{background:var(--ink);color:#fff;opacity:.88}   /* theme.css 의 .mini-btn:hover 밝은 바탕이 덮지 않게 */
+.ink-tags.sorting{border-style:dashed;border-color:var(--ink-3);background:#fff}
+.ink-tags.sorting .itag{display:inline-flex;align-items:center;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.ink-tags.sorting .itag::before{content:"";flex:none;width:5px;height:9px;margin-right:6px;background:radial-gradient(circle,currentColor 0 .9px,transparent 1.2px) 0 0/2.5px 3px;opacity:.55}
+.ink-tags.sorting .itag.dragging{cursor:grabbing;opacity:.55;border-style:dashed;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.ink-tags.sorting.dragging,.ink-tags.sorting.dragging *{cursor:grabbing}
 /* LAB */
 .lab-cell{padding:2px 4px}
 .lab-btn{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line);background:#fff;border-radius:7px;padding:3px 6px;cursor:pointer;font-size:9.5px;color:var(--ink-2);font-family:var(--mono);min-width:108px;text-align:left}

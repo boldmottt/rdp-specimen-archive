@@ -13,6 +13,7 @@ import { batchCompare, deltaText } from "./mix-compare.js";
 import { devInfo, vehicleInfo } from "./report-rules.js";
 // 잉크 합(편집기와 같은 계산) · 복제할 때 배합 사본(결과·실측은 비움)
 import { copyMixTo, inkSum } from "./mix-rules.js";
+import { INK_PRIORITY, sortInks } from "./ink-rules.js";
 import { loadMixCheck, loadWorklogs } from "./worklog-link.js";
 import { loadProposalHistory } from "./feedback.js";
 import { compareList, inCompare, toggleCompareItem } from "./compare-page.js";
@@ -189,22 +190,17 @@ export function bindRecipePreviews(root, mixes) {
   });
 }
 
-/* 잉크 이름은 정식 코드(800MT)로 통일한다. 표시 순서는 rdp.db 7색 칼럼 순서를 따른다. */
-const INK_PRIORITY = ["800MT", "700BK", "100WH", "200YE-L", "300RD", "800CL", "200YE-D"];
+/* 잉크 이름은 정식 코드(800MT)로 통일한다. 표시 순서는 rdp.db 7색 칼럼 순서 → 이름순이 기본이고,
+   배합 탭 [순서 바꾸기]로 정한 순서(App.prop.inkOrder — 서버 화면 상태에도 저장)가 있으면 그것을 따른다.
+   잉크 태그 · 배합표 열 · 상세 배합표 · 배치 비교 · 비교 화면이 모두 이 함수를 쓴다(규칙은 ink-rules.js). */
+export const inkCanon = (n) => inkInfo(n)?.name || n;   // 옛 약칭(MT)이 섞여 있어도 정식명으로 줄 세운다
 
 export function inkOrder(list) {
-  const canon = (n) => inkInfo(n)?.name || n;   // 옛 약칭(MT)이 섞여 있어도 정식명으로 줄 세운다
-  return list.slice().sort((a, b) => {
-    const ca = canon(a), cb = canon(b);
-    const ia = INK_PRIORITY.indexOf(ca), ib = INK_PRIORITY.indexOf(cb);
-    if (ia >= 0 && ib >= 0) return ia - ib;
-    if (ia >= 0) return -1;
-    if (ib >= 0) return 1;
-    return ca.localeCompare(cb);
-  });
+  return sortInks(list, { canon: inkCanon, custom: App.prop.inkOrder });
 }
 
-const DEFAULT_INKS = ["800MT", "700BK", "100WH", "200YE-L", "300RD", "800CL", "200YE-D"];
+// rdp.db 7색은 쓴 적이 없어도 늘 태그로 보인다
+const DEFAULT_INKS = INK_PRIORITY;
 
 export function inkPool() {
   const set = new Set(DEFAULT_INKS.concat(App.prop.inkTags || []));
@@ -212,7 +208,7 @@ export function inkPool() {
     Object.keys(m.inks || {}).forEach((k) => set.add(k));
   })));
   ((App.inkCatalog && App.inkCatalog.inks) || []).forEach((i) => set.add(i.name));
-  return inkOrder(Array.from(new Set(Array.from(set).map((n) => inkInfo(n)?.name || n))));
+  return inkOrder(Array.from(new Set(Array.from(set).map(inkCanon))));
 }
 
 export function addInkTag(tag) {

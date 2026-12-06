@@ -4,7 +4,7 @@ import { normMonth } from "./csv-import.js";
 import { statusChoices } from "./table-rules.js";
 import { $, $$, App, RESULT_LABEL, apiDelete, apiGet, apiPost, apiPut, byId, clone, colorNameFor, confirmDialog, deriveId, esc, flushNewPhotos, imgUrl, markSaved, normalizeDoc, remapPid, revOf, saveLS, toast, todayLocal, vName } from "./core.js";
 import { renderCatalog } from "./catalog.js";
-import { addInkTag, bindRecipePreviews, inkInfo, inkLabel, inkOrder, inkPool, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate } from "./detail.js";
+import { addInkTag, bindRecipePreviews, inkCanon, inkInfo, inkLabel, inkOrder, inkPool, labText, labToCss, layerCodeOf, layerPlate, loadInkCatalog, mixTable, platePatterns, setLayerPlate } from "./detail.js";
 import { renderCart } from "./proposal.js";
 // 태그 자동완성 — 기존 태그를 골라 넣게 한다 (web/js/search.js)
 import { bindTagInput } from "./search.js";
@@ -16,6 +16,7 @@ import { startCrop } from "./crop.js";
 import { plateInfo } from "./plates.js";
 // 배합 입력 규칙(다음 배치 이름 · 숫자 읽기 · 중복 표시) — 화면 없이 검사한다(tests/mix-rules.test.mjs)
 import { addAmount, batchDiff, blankMix, copyMixTo, fmtG, fmtPct, inkShares, inkSum, layerNo, mixIssues, mixOrder, mixTotal, nextBatch, normLayer, parseAmount, parseLab, prevInLayer } from "./mix-rules.js";
+import { isDefaultInkOrder, moveInk } from "./ink-rules.js";
 import { rerender } from "./main.js";
 
 /* ---------------- editor drawer ---------------- */
@@ -37,7 +38,7 @@ function afterPointer(fn) {
   document.addEventListener("pointercancel", done, true);
 }
 
-export const E = { draft: null, vIdx: 0, tab: "base", pid: null, isNew: false, msg: "", workMode: "all", mixFocus: null };
+export const E = { draft: null, vIdx: 0, tab: "base", pid: null, isNew: false, msg: "", workMode: "all", mixFocus: null, inkSort: false, inkOrderTouched: false };
 
 /**
  * @param draft 새 시편 초안(App.newDraft)을 넘기면 그 객체를 그대로 편집한다 —
@@ -51,7 +52,7 @@ export function openEditor(pid, vid, draft) {
   if (pid) { delete E.draft._file; delete E.draft._mtime; }
   E.vIdx = Math.max(0, E.draft.variations.findIndex((v) => v.id === vid));
   if (E.vIdx < 0) E.vIdx = 0;
-  E.tab = "base"; E.workMode = "all"; E.msg = ""; E.origJson = JSON.stringify(E.draft); E.jsonErr = null; E.mixFocus = null;
+  E.tab = "base"; E.workMode = "all"; E.msg = ""; E.origJson = JSON.stringify(E.draft); E.jsonErr = null; E.mixFocus = null; E.inkSort = false; E.inkOrderTouched = false;
   $("#drawer-title").textContent = pid ? byId(pid).pattern.code + " 편집" : "새 시편";
   syncTabs();
   renderDrawer();
@@ -70,7 +71,11 @@ export async function closeEditor(force) {
   $("#drawer").classList.remove("on"); $("#drawer-scrim").classList.remove("on");
   E.draft = null; E.origJson = null;
   const rf = E.returnFocus; E.returnFocus = null;
-  if (rf && rf.isConnected) rf.focus({ preventScroll: true });
+  // 편집기에서 잉크 순서를 바꿨으면 뒤 화면(상세 배합표 · 비교)도 그 순서로 — 같은 화면이라 보던 자리는 그대로.
+  //   다시 그리면 돌아갈 단추가 새로 생기므로 같은 id 로 찾는다
+  if (E.inkOrderTouched) { E.inkOrderTouched = false; rerender(); }
+  const back = rf && rf.isConnected ? rf : (rf && rf.id ? document.getElementById(rf.id) : null);
+  if (back) back.focus({ preventScroll: true });
 }
 export function syncTabs() { $$("#drawer-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === E.tab)); }
 
@@ -554,7 +559,13 @@ export function renderDrawer() {
           </div>
         </div>
         ${E.push ? pushPanel(E.push) : ""}
-        <div class="ink-tags">
+        ${E.inkSort ? `<div class="ink-tags sorting" role="group" aria-label="잉크 순서 바꾸기">
+          <span class="it-head">잉크 순서</span>
+          ${pool.map((t) => `<button type="button" class="itag${inkCols.includes(t) ? " on" : ""}" data-inksort="${esc(t)}" aria-describedby="ink-sort-hint" title="끌어서 옮기기 · ←→ 키로 한 칸씩 · Home/End 맨 앞/맨 끝">${inkLabel(t)}</button>`).join("")}
+          <span class="it-hint" id="ink-sort-hint">끌어서 놓거나 ←→ 키로 옮겨요 · 표의 잉크 열도 이 순서를 따라요</span>
+          <button type="button" class="mini-btn" id="ink-sort-reset"${(App.prop.inkOrder || []).length ? "" : " disabled"} title="rdp.db 7색 칸 순서 → 나머지 이름순">기본 순서로</button>
+          <button type="button" class="mini-btn it-done" id="ink-sort-done">완료</button>
+        </div>` : `<div class="ink-tags">
           <span class="it-head">잉크</span>
           <button class="itag${showMatting ? " on" : ""}" data-matttog="1" title="소광(매트) 열 켜기/끄기">소광</button>
           <span class="it-sep"></span>
@@ -563,7 +574,8 @@ export function renderDrawer() {
           <datalist id="shared-ink-names">${((App.inkCatalog && App.inkCatalog.inks) || []).flatMap((i) => [...new Set([i.name, i.short_name, ...i.aliases])].map((n) => `<option value="${esc(n)}" label="${esc(i.name)}"></option>`)).join("")}</datalist>
           ${aliasInks.length ? `<button type="button" class="mini-btn" id="normalize-ink-names" title="별칭 ${esc(aliasInks.join(", "))} 을 정식명으로 바꾸고 같은 잉크의 중량을 합칩니다">별칭 정리·중량 합산</button>` : ""}
           ${App.inkCatalogError ? `<span class="it-err">${esc(App.inkCatalogError)}</span><button type="button" class="mini-btn" data-reload-inks>다시 불러오기</button>` : ""}
-        </div>
+          <button type="button" class="mini-btn" id="ink-sort" title="잉크 태그를 끌어서 원하는 순서로 — 표의 잉크 열 · 상세 배합표도 그 순서를 따릅니다">순서 바꾸기</button>
+        </div>`}
         <div class="mix-issues" id="mix-issues" role="status"${issueMsg ? "" : " hidden"}>${esc(issueMsg)}</div>
         <div class="tbl-wrap" style="margin:8px -6px"><table class="mix-edit">${head}${rows}</table></div>
         <datalist id="mix-layers">${[...layerNames, nextLayer].map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
@@ -579,6 +591,7 @@ export function renderDrawer() {
             <li><b>Enter</b>·<b>↓</b> 아래 줄 같은 칸 · <b>Shift+Enter</b>·<b>↑</b> 위 줄. 결과는 합격/조정/NG/예정 중 선택.</li>
             <li>잉크 태그를 누르면 열이 생기고 바로 그 칸에 적을 수 있습니다. 한 번 쓴 잉크는 다음 시편에서도 태그로 나옵니다.
               약칭·별칭은 <a href="/lab/#/library" target="_blank" rel="noopener">컬러연구소 공통 잉크 목록</a>에서 관리합니다. <button type="button" class="mini-btn" data-reload-inks>잉크 목록 새로고침</button></li>
+            <li>잉크 태그 줄 끝의 <b>순서 바꾸기</b>로 태그를 끌어서(←→ 키도 됩니다) 원하는 순서로 놓을 수 있습니다. 표의 잉크 열 · 상세 배합표 · 비교 화면도 그 순서를 따르고, 정한 순서는 저장됩니다. <b>기본 순서로</b>는 rdp.db 7색 칸 순서 → 이름순.</li>
             <li>색상칩은 SCI 은폐 도막 측정색이며 배합 예상색과 다릅니다. <b>DB✕</b> 잉크는 회사 DB 칸과 연결되지 않아, 그 잉크가 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다.</li>
             <li>배합은 도수 머리줄의 <b>동판 · 패턴 코드</b>에 속해서 DB에도 그 패턴 코드로 들어갑니다.</li>
           </ul>
@@ -1145,6 +1158,91 @@ export function renderDrawer() {
       renderDrawer();
       if (!focusInkCell(t)) refocus("#ink-new");
     };
+    // 잉크 태그 순서 바꾸기 — [순서 바꾸기] → 끌어서(마우스 · 터치) 또는 ←→ 키로 옮기고 [완료] · Esc.
+    //   놓을 때마다 저장(App.prop.inkOrder — 이 브라우저와 서버 화면 상태)하고 표의 잉크 열도 그 순서로 다시 그린다.
+    //   기본 순서와 같아지면 따로 저장하지 않는다(그래야 나중에 생긴 잉크도 기본 자리에 들어간다).
+    const sortOpen = $("#ink-sort");
+    if (sortOpen) sortOpen.onclick = () => { E.inkSort = true; renderDrawer(); refocus(".ink-tags.sorting [data-inksort]"); };
+    const sortBar = $(".ink-tags.sorting");
+    if (sortBar) {
+      const names = () => $$("[data-inksort]", sortBar).map((el) => el.dataset.inksort);
+      const commit = (order, name) => {
+        App.prop.inkOrder = isDefaultInkOrder(order, { canon: inkCanon }) ? [] : order;
+        E.inkOrderTouched = true;
+        saveLS();
+        renderDrawer();
+        refocus(`.ink-tags.sorting [data-inksort="${CSS.escape(name)}"]`);
+      };
+      const closeSort = () => { E.inkSort = false; renderDrawer(); refocus("#ink-sort"); };
+      $("#ink-sort-done").onclick = closeSort;
+      // Esc 는 편집기를 닫지 않고 순서 바꾸기만 끝낸다(main.js 는 defaultPrevented 면 건너뛴다)
+      sortBar.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        e.preventDefault();
+        closeSort();
+      });
+      $("#ink-sort-reset").onclick = async () => {
+        if (!(await confirmDialog({ title: "잉크 순서를 기본으로 돌릴까요?", body: "rdp.db 7색 칸 순서 → 나머지 이름순으로 돌아갑니다.", ok: "기본 순서로" }))) return;
+        App.prop.inkOrder = [];   // 지우지 않고 비운다 — 다른 PC 의 화면 상태에도 '기본'이 덮어써지게
+        E.inkOrderTouched = true;
+        saveLS();
+        renderDrawer();
+        refocus("#ink-sort-done");
+        toast("잉크 순서를 기본으로 돌렸어요", 1800);
+      };
+      $$("[data-inksort]", sortBar).forEach((el) => {
+        // 끌기 — 문서 전체에서 포인터를 따라간다(태그를 옮기면 포인터 캡처가 풀리기 때문)
+        el.onpointerdown = (e) => {
+          if (e.button !== 0) return;
+          const start = { id: e.pointerId, x: e.clientX, y: e.clientY, from: names().join("\n") };
+          let moved = false;
+          const move = (ev) => {
+            if (ev.pointerId !== start.id) return;
+            // 창 밖에서 단추를 놓아 pointerup 을 못 받았으면 — 거기서 놓은 것으로 (안 그러면 태그가 계속 따라다닌다)
+            if (ev.pointerType === "mouse" && ev.buttons === 0) { end(ev); return; }
+            if (!moved) {
+              if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 5) return;
+              moved = true;
+              el.classList.add("dragging");
+              sortBar.classList.add("dragging");
+            }
+            ev.preventDefault();
+            const over = document.elementFromPoint(ev.clientX, ev.clientY);
+            const t = over && over.closest("[data-inksort]");
+            if (!t || t === el || t.parentNode !== el.parentNode) return;
+            const r = t.getBoundingClientRect();
+            const after = ev.clientX > r.left + r.width / 2;
+            if (after ? t.nextElementSibling !== el : t.previousElementSibling !== el) t.parentNode.insertBefore(el, after ? t.nextSibling : t);
+          };
+          const end = (ev) => {
+            if (ev.pointerId !== start.id) return;
+            document.removeEventListener("pointermove", move);
+            document.removeEventListener("pointerup", end);
+            document.removeEventListener("pointercancel", end);
+            el.classList.remove("dragging");
+            sortBar.classList.remove("dragging");
+            if (!moved || !el.isConnected) return;
+            const order = names();
+            if (order.join("\n") !== start.from) commit(order, el.dataset.inksort);
+            else refocus(`.ink-tags.sorting [data-inksort="${CSS.escape(el.dataset.inksort)}"]`);
+          };
+          document.addEventListener("pointermove", move);
+          document.addEventListener("pointerup", end);
+          document.addEventListener("pointercancel", end);
+        };
+        // 키보드 — ←↑ 앞으로 한 칸 · →↓ 뒤로 한 칸 · Home/End 맨 앞/맨 끝
+        el.onkeydown = (e) => {
+          if (e.altKey || e.ctrlKey || e.metaKey) return;   // Alt+← (뒤로 가기) 같은 브라우저 단축키는 그대로
+          const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+          if (!step && e.key !== "Home" && e.key !== "End") return;
+          e.preventDefault();
+          const order = names(), name = el.dataset.inksort, i = order.indexOf(name);
+          const to = e.key === "Home" ? 0 : e.key === "End" ? order.length - 1 : i + step;
+          if (to < 0 || to >= order.length || to === i) return;
+          commit(moveInk(order, name, to), name);
+        };
+      });
+    }
     $$("[data-delmix]").forEach((el) => (el.onclick = async () => {
       const di = Number(el.dataset.delmix);
       const m = v.mixes[di];
