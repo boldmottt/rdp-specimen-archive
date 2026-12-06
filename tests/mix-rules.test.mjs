@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normLayer, layerNo, mixOrder, nextBatchName, freshMix, copyMixTo, nextBatch, blankMix, parseAmount, parseLab, inkSum, mixIssues,
+  fmtG, fmtPct, addAmount, inkShares, mixTotal, prevInLayer, batchDiff,
 } from "../web/js/mix-rules.js";
 
 test("normLayer — 숫자만 적으면 '도'를 붙인다", () => {
@@ -162,4 +163,73 @@ test("parseLab — 음수 · 쉼표 소수 · 범위", () => {
   assert.ok(parseLab("151", "a").bad);
   assert.ok(parseLab("abc", "a").bad);
   assert.ok(parseLab("1.2.3", "b").bad);
+});
+
+test("fmtG · fmtPct — 칸 아래 작은 숫자 (끝의 0 은 떼고, 10g 미만은 소수 둘째 자리)", () => {
+  assert.equal(fmtG(27.75), "27.8");
+  assert.equal(fmtG(120), "120");
+  assert.equal(fmtG(1.234), "1.23");
+  assert.equal(fmtG(0.1 + 0.2), "0.3", "부동소수 흔적 없이");
+  assert.equal(fmtG(null), "");
+  assert.equal(fmtG("abc"), "");
+  assert.equal(fmtPct(5.8823), "5.9");
+  assert.equal(fmtPct(30), "30");
+  assert.equal(fmtPct(-0.01), "0", "-0 으로 보이지 않게");
+  assert.equal(fmtPct(undefined), "");
+});
+
+test("addAmount — 첨가제는 적은 단위와 다른 단위로 바꾼 값을 함께 (잉크 합 기준)", () => {
+  const m = { inks: { BK: 5, WH: 80 }, thinnerPct: 30, hardenerG: 17, mattingG: null, mattingPct: 2 };
+  assert.deepEqual(addAmount(m, "thinner"), { src: "pct", pct: 30, g: 25.5 }, "30% → 잉크 85g 의 30% = 25.5g");
+  assert.deepEqual(addAmount(m, "hardener"), { src: "g", g: 17, pct: 20 }, "17g → 잉크 85g 의 20%");
+  assert.deepEqual(addAmount(m, "matting"), { src: "pct", pct: 2, g: 1.7 }, "g 칸이 null 이면 % 를 본다(편집기 칸과 같은 순서)");
+  assert.equal(addAmount({ inks: {} }, "thinner"), null, "비어 있으면 null");
+  assert.deepEqual(addAmount({ inks: {}, thinnerPct: 30 }, "thinner"), { src: "pct", pct: 30, g: null }, "잉크 합이 0 이면 바꾼 값 없음");
+  assert.deepEqual(addAmount({ inks: {}, thinnerG: 10, thinnerPct: 30 }, "thinner"), { src: "g", g: 10, pct: null }, "둘 다 있으면 g 가 먼저");
+  assert.equal(addAmount(null, "thinner"), null);
+});
+
+test("inkShares — 잉크 비율은 값이 있는 잉크가 둘 이상일 때만", () => {
+  const sh = inkShares({ inks: { BK: 5, WH: 15, RD: 0 } });
+  assert.deepEqual(Object.keys(sh).sort(), ["BK", "RD", "WH"]);
+  assert.equal(sh.BK, 25);
+  assert.equal(sh.WH, 75);
+  assert.equal(sh.RD, 0);
+  assert.deepEqual(inkShares({ inks: { BK: 12 } }), {}, "하나뿐이면 늘 100% — 보이지 않는다");
+  assert.deepEqual(inkShares({ inks: { BK: 12, WH: 0 } }), {}, "0g 잉크는 세지 않는다");
+  assert.deepEqual(inkShares({ inks: {} }), {});
+  assert.deepEqual(inkShares(undefined), {});
+});
+
+test("mixTotal — 배치 총량 = 잉크 합 + g 로 바꾼 첨가제", () => {
+  assert.equal(mixTotal({ inks: { BK: 5, WH: 80 }, thinnerPct: 30, hardenerG: 17, mattingPct: 2 }), 129.2, "85 + 25.5 + 17 + 1.7");
+  assert.equal(mixTotal({ inks: { BK: 10 } }), 10, "첨가제 없음");
+  assert.equal(mixTotal({ inks: {}, thinnerG: 30 }), 0, "잉크가 없으면 0 (첨가제만으로는 배합이 아니다)");
+});
+
+test("prevInLayer — 같은 도수에서 화면상 바로 위 배치 (화면 순서 = 도수 번호순)", () => {
+  const ms = [{ layer: "2도", batch: "A" }, { layer: "1도", batch: "B1" }, { layer: "1도", batch: "B2" }, { layer: "2도", batch: "B" }, { layer: "", batch: "x" }];
+  assert.deepEqual(prevInLayer(ms), [-1, -1, 1, 0, -1]);
+  assert.deepEqual(prevInLayer([]), []);
+  assert.deepEqual(prevInLayer(undefined), []);
+});
+
+test("batchDiff — 앞 배치와 바뀐 칸과 변경 메모용 요약", () => {
+  const b1 = { inks: { BK: 5, WH: 80, RD: 2 }, thinnerPct: 30, hardenerG: 10, mattingPct: 2 };
+  const b2 = { inks: { BK: 4, WH: 80, YE: 1.5 }, thinnerPct: 25, hardenerG: 10, mattingG: null };
+  const d = batchDiff(b1, b2);
+  assert.deepEqual(d.cells, {
+    "ink:BK": { from: "5", to: "4" },
+    "ink:RD": { from: "2", to: "0" },
+    "ink:YE": { from: "0", to: "1.5" },
+    mattingG: { from: "2%", to: "0" },
+    thinnerG: { from: "30%", to: "25%" },
+  });
+  assert.equal(d.text, "BK 5→4 · RD 2→0 · YE 0→1.5 · 소광 2%→0 · 신나 30%→25%");
+  assert.deepEqual(batchDiff(b1, JSON.parse(JSON.stringify(b1))), { cells: {}, text: "" }, "같으면 없음");
+  assert.deepEqual(batchDiff(null, b2), { cells: {}, text: "" }, "첫 배치는 비교할 앞 배치가 없다");
+  assert.equal(batchDiff({ inks: { BK: 1 }, thinnerPct: 30 }, { inks: { BK: 1 }, thinnerG: 30 }).text, "신나 30%→30g", "단위만 바뀌어도 알린다");
+  assert.equal(batchDiff({ inks: { BK: 0.1 } }, { inks: { BK: 0.1 + 0.2 } }).text, "BK 0.1→0.3", "부동소수 흔적 없이");
+  const o = batchDiff({ inks: { WH: 1, BK: 1 } }, { inks: { WH: 2, BK: 2 } }, { order: (ns) => ns.slice().sort(), name: (n) => n.toLowerCase() });
+  assert.equal(o.text, "bk 1→2 · wh 1→2", "잉크 순서 · 표시 이름은 화면 규칙을 받는다");
 });

@@ -15,7 +15,7 @@ import { layerNoMissing, prepareDoc, splitList } from "./doc-rules.js";
 import { startCrop } from "./crop.js";
 import { plateInfo } from "./plates.js";
 // 배합 입력 규칙(다음 배치 이름 · 숫자 읽기 · 중복 표시) — 화면 없이 검사한다(tests/mix-rules.test.mjs)
-import { blankMix, copyMixTo, inkSum, layerNo, mixIssues, mixOrder, nextBatch, normLayer, parseAmount, parseLab } from "./mix-rules.js";
+import { addAmount, batchDiff, blankMix, copyMixTo, fmtG, fmtPct, inkShares, inkSum, layerNo, mixIssues, mixOrder, mixTotal, nextBatch, normLayer, parseAmount, parseLab, prevInLayer } from "./mix-rules.js";
 import { rerender } from "./main.js";
 
 /* ---------------- editor drawer ---------------- */
@@ -37,7 +37,7 @@ function afterPointer(fn) {
   document.addEventListener("pointercancel", done, true);
 }
 
-export const E = { draft: null, vIdx: 0, tab: "base", pid: null, isNew: false, msg: "", workMode: "all" };
+export const E = { draft: null, vIdx: 0, tab: "base", pid: null, isNew: false, msg: "", workMode: "all", mixFocus: null };
 
 /**
  * @param draft 새 시편 초안(App.newDraft)을 넘기면 그 객체를 그대로 편집한다 —
@@ -51,7 +51,7 @@ export function openEditor(pid, vid, draft) {
   if (pid) { delete E.draft._file; delete E.draft._mtime; }
   E.vIdx = Math.max(0, E.draft.variations.findIndex((v) => v.id === vid));
   if (E.vIdx < 0) E.vIdx = 0;
-  E.tab = "base"; E.workMode = "all"; E.msg = ""; E.origJson = JSON.stringify(E.draft); E.jsonErr = null;
+  E.tab = "base"; E.workMode = "all"; E.msg = ""; E.origJson = JSON.stringify(E.draft); E.jsonErr = null; E.mixFocus = null;
   $("#drawer-title").textContent = pid ? byId(pid).pattern.code + " 편집" : "새 시편";
   syncTabs();
   renderDrawer();
@@ -101,7 +101,7 @@ export function newDoc() {
 const DUP_TIP = "같은 도수·배치·동판이 이 컬러에 또 있어요 — DB에는 한 줄만 들어갑니다. 다른 배합이면 배치 이름을 다르게 하세요";
 const CASE_TIP = "대소문자만 다른 배치 이름이 같은 도수·동판에 또 있어요 — DB에는 다른 배치로 따로 들어갑니다. 다른 배합이면 B2처럼 다른 이름으로, 같은 배합이면 한 줄을 지워 주세요";
 const NOBATCH_TIP = "배치 이름이 없으면 DB로 보낼 때 건너뜁니다";
-const NOPLATE_TIP = "동판이 없으면 DB로 보낼 때 건너뜁니다 — 위 「도수별 동판」에 이 도수의 동판 번호를 적어 주세요";
+const NOPLATE_TIP = "동판이 없으면 DB로 보낼 때 건너뜁니다 — 표의 도수 머리줄(1도 · 2도 …) 동판 칸에 이 도수의 동판 번호를 적어 주세요";
 /** 첨가제 칸에 보일 값 — g 로 적었으면 그 값, 잉크 대비 % 로 적었으면 '30%'.
  *  저장된 값을 흐린 안내 글씨(placeholder)가 아니라 값으로 보여 준다 — 예전에는 % 값이 안내 글씨처럼 보여 비어 있는 줄 알았다 */
 const mixAddVal = (m, k) => (m[k + "G"] != null ? String(m[k + "G"]) : m[k + "Pct"] != null ? m[k + "Pct"] + "%" : "");
@@ -124,15 +124,74 @@ function mixSetCell(code, m) {
     title: plate ? `DB 키: ${code} · ${m.layer || ""} · ${plate}` : NOPLATE_TIP,
   };
 }
-/** 표 위 요약 — iss 는 mixIssues 결과(줄마다 문제 목록). 종류마다 한 줄 */
-function issueText(iss) {
+/** 표 위 요약 — iss 는 mixIssues 결과(줄마다 문제 목록), noDb 는 DB 칸과 연결되지 않은 잉크(noDbInks). 종류마다 한 줄 */
+function issueText(iss, noDb) {
   const n = (k) => (iss || []).filter((x) => x.includes(k)).length;
   const skip = [n("plate") ? `동판 없는 줄 ${n("plate")}` : "", n("batch") ? `배치 이름 없는 줄 ${n("batch")}` : ""].filter(Boolean);
   return [
-    skip.length ? `⚠ ${skip.join(" · ")} — DB로 보낼 때 건너뜁니다. ${[n("plate") ? "동판은 위 「도수별 동판」에" : "", n("batch") ? "배치 이름은 노란 칸에" : ""].filter(Boolean).join(", ")} 적어 주세요` : "",
+    skip.length ? `⚠ ${skip.join(" · ")} — DB로 보낼 때 건너뜁니다. ${[n("plate") ? "동판은 도수 머리줄의 동판 칸에" : "", n("batch") ? "배치 이름은 노란 칸에" : ""].filter(Boolean).join(", ")} 적어 주세요` : "",
     n("dup") ? `⚠ 도수·배치·동판이 겹치는 줄 ${n("dup")} — DB에는 그중 한 줄만 들어갑니다. 노란 칸의 배치 이름을 다르게 해 주세요` : "",
     n("case") ? `⚠ 대소문자만 다른 배치 이름 ${n("case")}줄 — DB에는 다른 배치로 따로 들어갑니다. 노란 칸을 확인해 주세요` : "",
+    (noDb || []).length ? `⚠ DB에 연결되지 않은 잉크 ${noDb.map(inkShort).join(" · ")} — 이 잉크가 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다. 컬러연구소 공통 잉크 목록에서 DB 잉크를 연결해 주세요` : "",
   ].filter(Boolean).join("\n");
+}
+
+/* 배합비 · 앞 배치와 바뀐 점 (계산 규칙은 mix-rules.js — tests/mix-rules.test.mjs) */
+const MIX_HELP_KEY = "rdp2-mixhelp";          // 배합 도움말 펼침 — 보는 사람 브라우저에만 기억한다
+const NODB_TIP = "회사 DB 칸과 연결되지 않은 잉크 — 이 잉크가 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다. 컬러연구소 공통 잉크 목록에서 DB 잉크를 연결하세요";
+const MEMO_TIP = "이 배치에서 무엇을 바꿨나 — 상세 배합표·배치 비교에 보이고, DB에 새로 넣을 때 함께 갑니다";
+const AUTO_MEMO_TIP = "앞 배치와 바뀐 점을 저절로 적었어요 — 값을 더 바꾸면 따라 바뀌고, 고쳐 쓰면 그대로 둡니다 (지우면 다시 적지 않습니다)";
+const inkShort = (n) => (inkInfo(n) && inkInfo(n).short_name) || n;
+const DIFF_OPT = { order: (ns) => inkOrder(ns), name: inkShort };
+// 이번 편집에서 숫자를 고친 배치 · 저절로 적은 변경 메모 · 저절로 적은 메모를 지운 배치(다시 적지 않음)
+// — 배합 객체를 열쇠로 기억만 한다(저장되는 데이터에는 아무것도 붙이지 않는다)
+const touched = new WeakSet();
+const autoMemo = new WeakMap();
+const declined = new WeakSet();
+
+/** 줄마다 앞 배치와 바뀐 점 — {prevMi, prev: 앞 배치 이름, cells, text}. 그 도수의 첫 배치는 null */
+function mixDiffs(mixes) {
+  const ms = mixes || [];
+  const prev = prevInLayer(ms);
+  return ms.map((m, i) => {
+    if (prev[i] < 0) return null;
+    const p = ms[prev[i]];
+    return { prevMi: prev[i], prev: String(p.batch || "").trim() || "(이름 없음)", ...batchDiff(p, m, DIFF_OPT) };
+  });
+}
+/** 앞 배치와 다른 칸의 설명 — 원래 설명(base) 뒤에 '앞 배치 B1: 5 → 지금 4' */
+function chgTip(diff, mf, base) {
+  const c = diff && diff.cells[mf];
+  return c ? `${base ? base + " · " : ""}앞 배치 ${diff.prev}: ${c.from} → 지금 ${c.to}` : (base || "");
+}
+/** 변경 메모 칸의 흐린 안내 — 예전 메모(note) > 앞 배치와 바뀐 점 > 기본 안내 */
+const memoHint = (m, diff) => m.note || (diff && diff.text ? `바뀐 점: ${diff.text}` : "무엇을 바꿨나");
+/** 배합비 한 줄 — 칸 아래 작은 글씨(잉크: 잉크 합 대비 % · 첨가제: 다른 단위로 바꾼 값)와 잉크 합 · 총량 */
+function rowCalc(m) {
+  const sub = {};
+  const sh = inkShares(m);
+  Object.keys(sh).forEach((k) => { sub["ink:" + k] = fmtPct(sh[k]) + "%"; });
+  ["matting", "thinner", "hardener"].forEach((k) => {
+    const a = addAmount(m, k);
+    sub[k + "G"] = !a ? "" : a.src === "pct" ? (a.g != null ? fmtG(a.g) + "g" : "") : (a.pct != null ? fmtPct(a.pct) + "%" : "");
+  });
+  const sum = inkSum(m), tot = mixTotal(m);
+  return { sub, sum: sum ? String(sum) : "", total: tot && tot !== sum ? `총 ${fmtG(tot)}g` : "" };
+}
+/** 회사 DB 칸 — 공통 잉크 목록을 못 읽었으면 null(모름), 연결이 없으면 "" (서버 InkRegistry.db_code 와 같은 규칙) */
+function inkDbCode(name) {
+  const cat = App.inkCatalog;
+  if (!cat) return null;
+  const info = inkInfo(name);
+  if (info) return info.db_ink || "";
+  const legacy = String(name).trim().toUpperCase();
+  return (cat.db_codes || []).includes(legacy) ? legacy : "";
+}
+/** 이 컬러 배합에 실제로 든(0g 초과) 잉크 중 DB 칸과 연결되지 않은 것 — 있으면 DB로 보내기가 멈춘다(server.plan_push) */
+function noDbInks(v) {
+  const used = new Set();
+  (v.mixes || []).forEach((m) => Object.entries(m.inks || {}).forEach(([k, x]) => { if (Number(x) > 0) used.add(k); }));
+  return inkOrder([...used].filter((k) => inkDbCode(k) === ""));
 }
 
 function fieldRow(label, key, opts) {
@@ -395,12 +454,22 @@ export function renderDrawer() {
     const pool = inkPool();
     const showMatting = v._showMatting != null ? v._showMatting
       : (v.mixes || []).some((m) => m.mattingPct != null || m.mattingG != null);
-    const ncols = 14 + inkCols.length + (showMatting ? 1 : 0);
+    // 잉크 열이 아직 없으면 '잉크' 자리 한 칸(위 태그를 누르라는 안내)이 들어간다
+    const ncols = 14 + Math.max(1, inkCols.length) + (showMatting ? 1 : 0);
     const issues = mixIssues(v.mixes);
+    const diffs = mixDiffs(v.mixes);
     const layerNames = Array.from(new Set((v.mixes || []).map((m) => m.layer).filter(Boolean)));
     const nextLayer = Math.max(0, ...layerNames.map(layerNo)) + 1 + "도";
-    const addCell = (m, k, label) => `<td><input data-mf="${k}G" inputmode="decimal" value="${esc(mixAddVal(m, k))}" style="width:44px" aria-label="${label} (g 또는 %)" title="${label} — g 또는 잉크 대비 %(예: 30%)"></td>`;
-    const head = `<tr><th><span class="sr-only">고르기</span></th><th>도수</th><th title="이 배합이 DB에 들어가는 동판 · 패턴 코드 (위 도수별 칸에서 정함)">동판·패턴</th><th>배치</th>${inkCols.map((c) => `<th>${inkLabel(c)}</th>`).join("")}${showMatting ? "<th>소광</th>" : ""}<th>신나</th><th>경화</th><th title="잉크만 더한 g">잉크 합</th><th>실측 LAB</th><th>예상색</th><th>결과</th><th>기준</th><th>변경 메모</th><th></th></tr>`;
+    // 별칭(약칭)으로 적힌 잉크가 있을 때만 [별칭 정리] — 정리할 것이 없으면 단추도 없다
+    const aliasInks = usedInk.filter((n) => { const i = inkInfo(n); return i && i.name !== n; });
+    const helpOpen = (() => { try { return localStorage.getItem(MIX_HELP_KEY) === "1"; } catch (e) { return false; } })();
+    // 숫자 칸 — 아래 작은 글씨(잉크: 잉크 합 대비 % · 첨가제: 다른 단위). 앞 배치와 다른 칸은 파랗게(.chg)
+    const numCell = (mi, mf, val, label, base, width, sub) => {
+      const tip = chgTip(diffs[mi], mf, base);
+      return `<td class="mx"><input data-mf="${esc(mf)}" inputmode="decimal" value="${esc(val)}"${diffs[mi] && diffs[mi].cells[mf] ? ' class="chg"' : ""} style="width:${width}px" aria-label="${esc(label)}" title="${esc(tip)}" data-tip="${esc(tip)}" data-base="${esc(base)}"><small class="mx-sub" data-sub="${esc(mf)}">${esc(sub || "")}</small></td>`;
+    };
+    const addCell = (m, mi, k, label, calc) => numCell(mi, k + "G", mixAddVal(m, k), `${label} (g 또는 %)`, `${label} — g 또는 잉크 대비 %(예: 30%)`, 44, calc.sub[k + "G"]);
+    const head = `<tr><th><span class="sr-only">고르기</span></th><th>도수</th><th title="이 배합이 DB에 들어가는 동판 · 패턴 코드 (도수 머리줄에서 정함)">동판·패턴</th><th>배치</th>${inkCols.length ? inkCols.map((c) => `<th>${inkLabel(c)}${inkDbCode(c) === "" ? `<i class="ink-nodb" title="${esc(NODB_TIP)}">DB✕</i>` : ""}</th>`).join("") : '<th class="ink-none">잉크</th>'}${showMatting ? "<th>소광</th>" : ""}<th>신나</th><th>경화</th><th title="잉크만 더한 g (아래 작은 글씨: 첨가제까지 더한 총량)">잉크 합</th><th>실측 LAB</th><th>예상색</th><th>결과</th><th>기준</th><th>변경 메모</th><th></th></tr>`;
     let prevLayer = null;
     const rows = order.map((mi) => {
       const m = v.mixes[mi];
@@ -409,22 +478,34 @@ export function renderDrawer() {
       if (lay !== prevLayer) {
         prevLayer = lay;
         const n = (v.mixes || []).filter((x) => (x.layer || "") === lay).length;
-        lhead = `<tr class="mix-lhead"><td colspan="${ncols}"><b>${esc(lay || "도수 없음")}</b><span>배치 ${n}개</span>
+        // 도수 머리줄 — 그 도수의 동판 · 패턴 코드를 배합 바로 위에서 정한다(DB 키)
+        let plateHtml = "";
+        if (lay) {
+          const plate = layerPlate(v, lay);
+          const list = plate ? platePatterns(plate) : [];
+          plateHtml = `<span class="lp-row">
+              <span class="lp-k">동판</span><input data-lp="${esc(lay)}" value="${esc(plate)}" placeholder="동판 번호" aria-label="${esc(lay)} 동판"${plate ? "" : ` class="warn" title="${esc(NOPLATE_TIP)}"`}>
+              <span class="lp-k">패턴</span><input class="lp-pat" data-lpat="${esc(lay)}" value="${esc(((v.layerPatterns || {})[lay]) || "")}" placeholder="${esc(list.length ? list.map((x) => x.label).join(" · ") : (d.pattern.code || ""))}" aria-label="${esc(lay)} 패턴 코드" title="이 도수의 패턴 코드 — 이 도수 배합은 DB에 이 코드로 들어갑니다 (비우면 시편 코드)">
+              <span class="lp-db" data-dbplate="${esc(plate)}" data-lplayer="${esc(lay)}"></span></span>`;
+        }
+        lhead = `<tr class="mix-lhead"><td colspan="${ncols}"><div class="lh"><b>${esc(lay || "도수 없음")}</b>${plateHtml}<span class="lh-n">배치 ${n}개</span>
           <button type="button" class="mini-btn" data-nextbatch="${esc(lay)}" title="이 도수의 마지막 배치를 복사해 다음 번호로 — 잉크·첨가제는 그대로, 결과·실측 LAB·기준은 비웁니다">+ 다음 배치</button>
-          <button type="button" class="mini-btn" data-blankbatch="${esc(lay)}" title="이 도수에 빈 배치 한 줄 (이름만 다음 번호)">+ 빈 배치</button></td></tr>`;
+          <button type="button" class="mini-btn" data-blankbatch="${esc(lay)}" title="이 도수에 빈 배치 한 줄 (이름만 다음 번호)">+ 빈 배치</button></div></td></tr>`;
       }
       const iss = batchIssues(issues[mi]);
       const set = mixSetCell(layerCodeOf(d, v, m.layer), m);
+      const calc = rowCalc(m);
+      const auto = !!m.change && autoMemo.get(m) === m.change;
       return lhead + `<tr data-mi="${mi}">
-        <td><input type="checkbox" data-pick="${mi}" aria-label="${esc(lay)} ${esc(m.batch || "")} 고르기" style="accent-color:#141517"></td>
+        <td class="ck"><input type="checkbox" data-pick="${mi}" aria-label="${esc(lay)} ${esc(m.batch || "")} 고르기" style="accent-color:#141517"></td>
         <td><input data-mf="layer" list="mix-layers" value="${esc(lay)}" style="width:44px" aria-label="도수" title="숫자만 적으면 '도'를 붙입니다 (2 → 2도)"></td>
         <td class="${set.cls}" title="${esc(set.title)}">${set.html}</td>
         <td><input data-mf="batch" class="${iss.length ? "warn" : ""}" value="${esc(m.batch || "")}" placeholder="배치 필요" title="${esc(batchTip(iss, m))}" style="width:72px" aria-label="배치"></td>
-        ${inkCols.map((c) => `<td><input data-mf="ink:${esc(c)}" inputmode="decimal" value="${m.inks && m.inks[c] != null ? esc(m.inks[c]) : ""}" style="width:40px" aria-label="${esc(c)} g"></td>`).join("")}
-        ${showMatting ? addCell(m, "matting", "소광") : ""}
-        ${addCell(m, "thinner", "신나")}
-        ${addCell(m, "hardener", "경화")}
-        <td class="mix-sum" data-sum="${mi}">${inkSum(m) || ""}</td>
+        ${inkCols.length ? inkCols.map((c) => numCell(mi, "ink:" + c, mixInkVal(m, c), `${c} g`, "", 46, calc.sub["ink:" + c])).join("") : '<td class="ink-none">↑ 위 잉크 태그를 누르세요</td>'}
+        ${showMatting ? addCell(m, mi, "matting", "소광", calc) : ""}
+        ${addCell(m, mi, "thinner", "신나", calc)}
+        ${addCell(m, mi, "hardener", "경화", calc)}
+        <td class="mix-sum" data-sum="${mi}"><span data-sumv>${esc(calc.sum)}</span><small class="mx-sub" data-total>${esc(calc.total)}</small></td>
         <td class="lab-cell">${(() => {
         const sce = m.labSce, sci = m.labSci;
         if (!sce && !sci) return `<button class="lab-btn empty" data-lab="${mi}" title="LAB 값 입력">+ LAB</button>`;
@@ -433,8 +514,8 @@ export function renderDrawer() {
       })()}</td>
         <td><button class="mini-btn" type="button" data-recipe-preview="${mi}">예상색</button></td>
         <td><select data-mf="result" style="width:74px" aria-label="결과">${Object.keys(RESULT_LABEL).map((k) => `<option value="${k}"${k === (m.result || "") ? " selected" : ""}>${RESULT_LABEL[k]}</option>`).join("")}</select></td>
-        <td><input type="checkbox" data-mf="isReference" aria-label="기준 배합" ${m.isReference ? "checked" : ""}></td>
-        <td><input data-mf="change" class="mix-change" value="${esc(m.change || "")}" placeholder="${esc(m.note || "무엇을 바꿨나")}" aria-label="변경 메모" title="이 배치에서 무엇을 바꿨나 — 상세 배합표·배치 비교에 보이고, DB에 새로 넣을 때 함께 갑니다"></td>
+        <td class="ck"><input type="checkbox" data-mf="isReference" aria-label="기준 배합" ${m.isReference ? "checked" : ""}></td>
+        <td><input data-mf="change" class="mix-change${auto ? " auto" : ""}" value="${esc(m.change || "")}" placeholder="${esc(memoHint(m, diffs[mi]))}" aria-label="변경 메모" title="${esc(auto ? AUTO_MEMO_TIP : MEMO_TIP)}"></td>
         <td class="act"><button class="mini-btn danger" data-delmix="${mi}" title="배합 삭제" aria-label="배합 삭제">✕</button></td></tr>` +
       (E.labOpen === mi ? `<tr class="lab-edit"><td colspan="${ncols}">
           <div class="lab-grid">
@@ -451,68 +532,62 @@ export function renderDrawer() {
             <button class="mini-btn" data-labclear="${mi}">LAB 지우기</button>
           </div></td></tr>` : "");
     }).join("");
-    const issueMsg = issueText(issues);
-    body = `<div class="rdp-bar">
-          <button class="mini-btn" id="rdpdiff">DB와 비교</button>
-          <button class="mini-btn" id="rdpsync">DB에서 가져오기</button>
-          <button class="mini-btn" id="rdppush">DB로 보내기</button>
-          <span class="hint" id="rdpstat">${App.rdpStatus ? (App.rdpStatus.exists ? "DB 연결됨 · " + (App.rdpStatus.total || 0) + "행" : "DB 경로 없음") : "확인 중…"}</span>
+    const issueMsg = issueText(issues, noDbInks(v));
+    // 다른 컬러와 — 체크한 배합 이동·복제, 같은 배합으로 지정 (드물게 쓰므로 표 아래)
+    const others = d.variations.length > 1 ? `<div class="mix-others">
+          <div class="mo-row"><span class="mo-k">체크한 배합을</span>
+            <select id="move-to" aria-label="옮기거나 복제할 컬러">${d.variations.filter((_, i) => i !== E.vIdx).map((x) => `<option value="${esc(x.id)}">${esc(vName(x))}</option>`).join("")}</select>
+            <span class="mo-k">로</span>
+            <button class="mini-btn" id="move-mix">이동</button>
+            <button class="mini-btn" id="copy-mix">복제</button></div>
+          <div class="mo-row"><span class="mo-k">배합이 같고 도장 컬러만 다르면 복제하지 말고</span>
+            <select id="same-target" aria-label="같은 배합을 쓸 컬러">${d.variations.filter((x) => x.id !== v.id).map((x) => `<option value="${esc(x.id)}">${esc(vName(x))}</option>`).join("")}</select>
+            <button class="mini-btn" id="link-same">동일 배합으로 지정</button></div>
+        </div>` : "";
+    body = `<div class="mix-top">
+          <div class="mix-title">배합 <b>${esc(d.pattern.code || "")}</b> / ${esc(vName(v))}</div>
+          <div class="rdp-bar">
+            <button class="mini-btn" id="rdpdiff">DB와 비교</button>
+            <button class="mini-btn" id="rdpsync">DB에서 가져오기</button>
+            <button class="mini-btn" id="rdppush">DB로 보내기</button>
+            <span class="hint" id="rdpstat">${App.rdpStatus ? (App.rdpStatus.exists ? "DB 연결됨 · " + (App.rdpStatus.total || 0) + "행" : "DB 경로 없음") : "확인 중…"}</span>
+          </div>
         </div>
         ${E.push ? pushPanel(E.push) : ""}
-        <div class="sec-label">배합 — ${esc(d.pattern.code || "")} / ${esc(vName(v))}</div>
-        <div class="layer-plates">
-          <span class="lp-head">패턴 <b>${esc(d.pattern.code)}</b> · 도수별 동판</span>
-          ${Array.from(new Set((v.mixes || []).map((m) => m.layer).filter(Boolean)))
-          .sort((a, b) => layerNo(a) - layerNo(b) || String(a).localeCompare(String(b)))
-          .map((l) => {
-          const plate = layerPlate(v, l);
-          const list = plate ? platePatterns(plate) : [];
-          return `<div class="lp-row"><span class="lp-l">${esc(l)}</span>
-              <span class="lp-k">동판</span><input data-lp="${esc(l)}" value="${esc(plate)}" placeholder="동판 번호"${plate ? "" : ` class="warn" title="${esc(NOPLATE_TIP)}"`}>
-              <span class="lp-k">패턴</span><input class="lp-pat" data-lpat="${esc(l)}" value="${esc(((v.layerPatterns || {})[l]) || "")}" placeholder="${esc(list.length ? list.map((x) => x.label).join(" · ") : (d.pattern.code || ""))}" title="이 도수의 패턴 코드 — 이 도수 배합은 DB에 이 코드로 들어갑니다 (비우면 시편 코드)">
-              <span class="lp-db" data-dbplate="${esc(plate)}" data-lplayer="${esc(l)}"></span></div>`;
-        }).join("")}
-        </div>
         <div class="ink-tags">
           <span class="it-head">잉크</span>
           <button class="itag${showMatting ? " on" : ""}" data-matttog="1" title="소광(매트) 열 켜기/끄기">소광</button>
           <span class="it-sep"></span>
-          ${pool.map((t) => `<button class="itag${inkCols.includes(t) ? " on" : ""}" data-inkadd="${esc(t)}" title="${inkCols.includes(t) ? "이 컬러에 사용 중" : "이 컬러에 열 추가"}">${inkLabel(t)}</button>`).join("")}
-          <input id="ink-new" placeholder="+ 정식명 또는 별칭" maxlength="80" autocomplete="off" list="shared-ink-names">
+          ${pool.map((t) => `<button class="itag${inkCols.includes(t) ? " on" : ""}" data-inkadd="${esc(t)}" title="${inkCols.includes(t) ? "이 컬러에 사용 중 — 다시 누르면 열을 뺍니다" : "이 컬러에 열 추가 — 바로 그 칸에 적을 수 있어요"}">${inkLabel(t)}</button>`).join("")}
+          <input id="ink-new" placeholder="+ 정식명 또는 별칭" maxlength="80" autocomplete="off" list="shared-ink-names" aria-label="잉크 이름으로 열 추가 (Enter)">
           <datalist id="shared-ink-names">${((App.inkCatalog && App.inkCatalog.inks) || []).flatMap((i) => [...new Set([i.name, i.short_name, ...i.aliases])].map((n) => `<option value="${esc(n)}" label="${esc(i.name)}"></option>`)).join("")}</datalist>
+          ${aliasInks.length ? `<button type="button" class="mini-btn" id="normalize-ink-names" title="별칭 ${esc(aliasInks.join(", "))} 을 정식명으로 바꾸고 같은 잉크의 중량을 합칩니다">별칭 정리·중량 합산</button>` : ""}
+          ${App.inkCatalogError ? `<span class="it-err">${esc(App.inkCatalogError)}</span><button type="button" class="mini-btn" data-reload-inks>다시 불러오기</button>` : ""}
         </div>
-        <div class="ink-note">태그를 누르면 이 컬러의 배합 열이 생깁니다. 한 번 쓴 잉크는 다음 시편에서도 태그로 나옵니다.
-          약칭·별칭은 <a href="/lab/#/library" target="_blank" rel="noopener">컬러연구소 공통 잉크 목록</a>에서 관리합니다. 색상칩은 SCI 은폐 도막 측정색이며 배합 예상색과 다릅니다.
-          <b>DB 미지원 잉크가 있으면 전체 전송을 차단</b>합니다. 회사 DB 연결을 명시적으로 지정하세요.
-          <button type="button" class="mini-btn" id="reload-inks">잉크 목록 새로고침</button> ${esc(App.inkCatalogError)}
-          배합은 <b>도수별 동판 · 패턴 코드</b>에 속해서 DB에도 그 패턴 코드로 들어갑니다.</div>
-        <button type="button" class="mini-btn" id="normalize-ink-names">이 컬러의 별칭 정리·중량 합산</button>
         <div class="mix-issues" id="mix-issues" role="status"${issueMsg ? "" : " hidden"}>${esc(issueMsg)}</div>
         <div class="tbl-wrap" style="margin:8px -6px"><table class="mix-edit">${head}${rows}</table></div>
         <datalist id="mix-layers">${[...layerNames, nextLayer].map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
-        <div style="display:flex;gap:6px;margin-top:12px">
+        <div class="mix-actions">
           <button class="mini-btn" id="add-layer" title="다음 도수(${esc(nextLayer)})를 만들고 첫 배치 한 줄을 넣습니다">${(v.mixes || []).length ? `+ 도수 추가 (${esc(nextLayer)})` : "+ 첫 배합 (1도)"}</button>
         </div>
-        ${d.variations.length > 1 ? `<div style="display:flex;gap:6px;margin-top:10px;align-items:center;flex-wrap:wrap">
-          <span style="font-size:11px;color:#8d9198">체크한 배합을</span>
-          <select id="move-to" style="border:1px solid var(--line-2);border-radius:7px;padding:5px 8px;font-size:11.5px">
-            ${d.variations.filter((_, i) => i !== E.vIdx).map((x) => `<option value="${esc(x.id)}">${esc(vName(x))}</option>`).join("")}
-          </select>
-          <span style="font-size:11px;color:#8d9198">로</span>
-          <button class="mini-btn" id="move-mix">이동</button>
-          <button class="mini-btn" id="copy-mix">복제</button>
-        </div>` : ""}
-        <p class="mix-foot">잉크는 <b>g</b>, 소광·신나·경화는 <b>g</b> 또는 잉크 대비 <b>%</b>(예: 30%)로 적습니다. 1,5 처럼 쉼표 소수도 됩니다.
-          <b>Enter</b>·<b>↓</b> 아래 줄 같은 칸 · <b>↑</b> 위 줄. 결과는 합격/조정/NG/예정 중 선택.</p>`;
+        ${others}
+        <details class="mix-help" id="mix-help"${helpOpen ? " open" : ""}><summary>배합 입력 도움말</summary>
+          <ul>
+            <li>잉크는 <b>g</b>, 소광·신나·경화는 <b>g</b> 또는 잉크 대비 <b>%</b>(예: 30%)로 적습니다. 1,5 처럼 쉼표 소수도 됩니다.</li>
+            <li>칸 아래 작은 숫자 — 잉크: 잉크 합 대비 비율 · 첨가제: 다른 단위로 바꾼 값(30% → g, g → %) · 잉크 합 아래: 첨가제까지 더한 총량.</li>
+            <li><b>파란 칸</b>은 같은 도수 바로 위 배치와 다른 값입니다(노란 칸은 고칠 곳). 이번에 숫자를 고친 배치는 <b>변경 메모</b>에 바뀐 점이 저절로 적힙니다 — 고쳐 쓰면 그대로 두고, 지우면 다시 적지 않습니다.</li>
+            <li><b>Enter</b>·<b>↓</b> 아래 줄 같은 칸 · <b>Shift+Enter</b>·<b>↑</b> 위 줄. 결과는 합격/조정/NG/예정 중 선택.</li>
+            <li>잉크 태그를 누르면 열이 생기고 바로 그 칸에 적을 수 있습니다. 한 번 쓴 잉크는 다음 시편에서도 태그로 나옵니다.
+              약칭·별칭은 <a href="/lab/#/library" target="_blank" rel="noopener">컬러연구소 공통 잉크 목록</a>에서 관리합니다. <button type="button" class="mini-btn" data-reload-inks>잉크 목록 새로고침</button></li>
+            <li>색상칩은 SCI 은폐 도막 측정색이며 배합 예상색과 다릅니다. <b>DB✕</b> 잉크는 회사 DB 칸과 연결되지 않아, 그 잉크가 든 배합이 있으면 DB로 보내기가 통째로 멈춥니다.</li>
+            <li>배합은 도수 머리줄의 <b>동판 · 패턴 코드</b>에 속해서 DB에도 그 패턴 코드로 들어갑니다.</li>
+          </ul>
+        </details>`;
     if (linkedVar) {
       body = `<div class="sameas-bar"><b>${esc(vName(linkedVar))}</b> 컬러와 <b>같은 배합</b>으로 지정되어 있습니다.
             <span class="muted">DB에는 ${esc(vName(linkedVar))} 한 벌만 들어갑니다.</span>
             <button class="mini-btn" id="unlink-same">직접 입력하기</button></div>`
         + ((linkedVar.mixes || []).length ? mixTable(linkedVar.mixes) : '<p style="color:#8d9198;font-size:12px">참조한 컬러에 배합이 없습니다.</p>');
-    } else if ((d.variations || []).length > 1) {
-      body = `<div class="sameas-bar muted">배합이 같고 도장 컬러만 다르면 복제하지 말고
-            <select id="same-target">${d.variations.filter((x) => x.id !== v.id).map((x) => `<option value="${esc(x.id)}">${esc(vName(x))}</option>`).join("")}</select>
-            <button class="mini-btn" id="link-same">동일 배합으로 지정</button></div>` + body;
     }
   }
 
@@ -600,11 +675,14 @@ export function renderDrawer() {
     const variation = d.variations[E.vIdx];
     const source = variation.sameAs ? d.variations.find((x) => x.id === variation.sameAs) : variation;
     bindRecipePreviews($("#drawer-body"), source?.mixes || []);
-    const refresh = $("#reload-inks");
-    if (refresh) refresh.onclick = async () => {
+    $$("[data-reload-inks]").forEach((b) => (b.onclick = async () => {
       try { await loadInkCatalog(); renderDrawer(); toast("공통 잉크 목록을 새로 불러왔습니다"); }
-      catch (e) { toast(App.inkCatalogError); }
-    };
+      catch (e) { renderDrawer(); toast(App.inkCatalogError); }      // 잉크 줄에 오류와 [다시 불러오기]가 보인다
+    }));
+    const help = $("#mix-help");
+    if (help) help.addEventListener("toggle", () => {
+      try { localStorage.setItem(MIX_HELP_KEY, help.open ? "1" : "0"); } catch (e) { /* 기억 못 해도 이번에는 펼쳐진다 */ }
+    });
     const normalize = $("#normalize-ink-names");
     if (normalize) normalize.onclick = async () => {
       try {
@@ -713,6 +791,59 @@ export function renderDrawer() {
 
   if (E.tab === "mixes") {
     const v = d.variations[E.vIdx];
+    const rowEl = (mi) => document.querySelector(`table.mix-edit tr[data-mi="${mi}"]`);
+    const setTip = (el, tip) => { el.dataset.tip = tip; if (!el.classList.contains("bad")) el.title = tip; };
+    // 배합비 다시 계산 — 칸 아래 작은 글씨 · 잉크 합 · 총량 (다시 그리지 않는다: 입력 중인 칸 유지)
+    const refreshCalc = (mi) => {
+      const tr = rowEl(mi), m = v.mixes[mi];
+      if (!tr || !m) return;
+      const c = rowCalc(m);
+      tr.querySelectorAll("[data-sub]").forEach((el) => { el.textContent = c.sub[el.dataset.sub] || ""; });
+      const sv = tr.querySelector("[data-sumv]"), tv = tr.querySelector("[data-total]");
+      if (sv) sv.textContent = c.sum;
+      if (tv) tv.textContent = c.total;
+    };
+    // 앞 배치와 다른 칸(파랑) · 그 칸의 설명 · 변경 메모 안내
+    let diffs = mixDiffs(v.mixes);
+    const refreshDiff = (mi) => {
+      const tr = rowEl(mi), m = v.mixes[mi];
+      if (!tr || !m) return;
+      const df = diffs[mi];
+      tr.querySelectorAll('input[data-mf^="ink:"], input[data-mf$="G"]').forEach((inp) => {
+        inp.classList.toggle("chg", !!(df && df.cells[inp.dataset.mf]));
+        setTip(inp, chgTip(df, inp.dataset.mf, inp.dataset.base || ""));
+      });
+      const memo = tr.querySelector('[data-mf="change"]');
+      if (memo) memo.placeholder = memoHint(m, df);
+    };
+    // 이번에 숫자를 고친 배치의 변경 메모 — 비어 있거나 저절로 적은 그대로면 바뀐 점을 따라 적는다
+    // (사람이 적은 메모 · 예전 메모(note)가 있는 줄 · 저절로 적은 것을 지운 줄은 건드리지 않는다)
+    const syncMemo = (mi) => {
+      const m = v.mixes[mi];
+      if (!m || !touched.has(m) || declined.has(m) || m.note) return;
+      const cur = String(m.change || "");
+      if (cur && cur !== autoMemo.get(m)) return;
+      const text = (diffs[mi] && diffs[mi].text) || "";
+      if (text === cur) return;
+      m.change = text;
+      if (text) autoMemo.set(m, text); else autoMemo.delete(m);
+      const tr = rowEl(mi);
+      const inp = tr && tr.querySelector('[data-mf="change"]');
+      if (inp) { inp.value = text; inp.classList.toggle("auto", !!text); inp.title = text ? AUTO_MEMO_TIP : MEMO_TIP; }
+    };
+    const memoEdited = (el, m) => {
+      if (autoMemo.has(m)) { autoMemo.delete(m); if (!el.value.trim()) declined.add(m); }
+      el.classList.remove("auto");
+      el.title = MEMO_TIP;
+    };
+    // 숫자를 고친 뒤 — 그 줄과, 그 줄을 앞 배치로 둔 줄(같은 도수 바로 아래 배치)을 다시 본다
+    const afterAmount = (mi) => {
+      touched.add(v.mixes[mi]);
+      diffs = mixDiffs(v.mixes);
+      refreshCalc(mi);
+      diffs.forEach((df, r) => { if (r === mi || (df && df.prevMi === mi)) { refreshDiff(r); syncMemo(r); } });
+      markIssues();
+    };
     $$("[data-lpat]").forEach((el) => {
       const h = () => {
         v.layerPatterns = v.layerPatterns || {};
@@ -770,7 +901,7 @@ export function renderDrawer() {
       });
       const box = $("#mix-issues");
       if (box) {
-        const t = issueText(iss);
+        const t = issueText(iss, noDbInks(v));
         box.textContent = t; box.hidden = !t;
       }
     };
@@ -799,15 +930,32 @@ export function renderDrawer() {
       el.focus({ preventScroll: true });
       try { if (range) el.setSelectionRange(range[0], range[1]); } catch (e) { /* 선택 없는 칸 */ }
     });
-    // 새 줄을 넣은 뒤 그 줄의 첫 잉크 칸(없으면 배치 칸)으로 — 바로 숫자를 칠 수 있게
+    // 새 줄을 넣은 뒤 그 줄의 첫 잉크 칸으로 — 바로 숫자를 칠 수 있게.
+    // 잉크 열이 아직 없으면 잉크 이름 칸(태그 옆)으로 — 이름을 적고 Enter 하면 열이 생기고 그 칸으로 간다
     const focusRow = (mi) => {
-      const tr = document.querySelector(`table.mix-edit tr[data-mi="${mi}"]`);
-      const el = tr && (tr.querySelector('[data-mf^="ink:"]') || tr.querySelector('[data-mf="batch"]'));
+      const tr = rowEl(mi);
+      if (!tr) return;
+      tr.classList.add("flash");                    // 어느 줄이 새로 생겼는지 잠깐 보인다
+      const cell = tr.querySelector('[data-mf^="ink:"]');
+      const el = cell || $("#ink-new") || tr.querySelector('[data-mf="batch"]');
       if (!el) return;
       tr.scrollIntoView({ block: "nearest" });
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
       el.focus({ preventScroll: true });
       if (el.select) el.select();
     };
+    // 잉크 열을 더한 뒤 그 열의 칸으로 — 마지막으로 적던 줄(없으면 가장 최근에 넣은 배치)
+    const focusInkCell = (name) => {
+      const f = E.mixFocus;
+      const mi = f && f.vid === v.id && v.mixes[f.mi] ? f.mi : (v.mixes || []).length - 1;
+      const el = mi >= 0 ? document.querySelector(`table.mix-edit tr[data-mi="${mi}"] [data-mf="${CSS.escape("ink:" + name)}"]`) : null;
+      if (!el) return false;
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      el.focus({ preventScroll: true });
+      el.select();
+      return true;
+    };
+    const refocus = (sel) => { const el = document.querySelector(sel); if (el) el.focus({ preventScroll: true }); };
     // 엑셀처럼: Enter·↓ = 아래 줄 같은 칸, Shift+Enter·↑ = 위 줄. 한글 조합 중에는 건드리지 않는다.
     //   도수 칸은 목록(datalist)을 ↑↓·Enter 로 고르므로 제외
     const moveInTable = (e, el) => {
@@ -837,9 +985,9 @@ export function renderDrawer() {
           if (r.bad) return;
           m.inks = m.inks || {};
           const k = f.slice(4);
+          const was = m.inks[k];
           if (r.empty) delete m.inks[k]; else m.inks[k] = r.value;
-          const sum = document.querySelector(`[data-sum="${mi}"]`);
-          if (sum) sum.textContent = inkSum(m) || "";
+          if (was !== m.inks[k]) afterAmount(mi);
         } else if (f === "isReference") {
           m.isReference = el.checked;
           if (el.checked) v.mixes.forEach((x) => { if (x !== m && x.layer === m.layer) x.isReference = false; });
@@ -854,12 +1002,20 @@ export function renderDrawer() {
           markBad(el, r.bad);
           if (r.bad) return;
           const k = f.slice(0, -1);
+          const was = mixAddVal(m, k);
           if (r.empty) { m[k + "G"] = null; delete m[k + "Pct"]; }
           else if (r.pct) { m[k + "Pct"] = r.value; delete m[k + "G"]; }
           else { m[k + "G"] = r.value; delete m[k + "Pct"]; }
+          if (mixAddVal(m, k) !== was) afterAmount(mi);
         } else {
           m[f] = el.value;
-          if (f === "batch") markIssues();
+          if (f === "batch") {
+            markIssues();
+            // 바로 아래 배치의 '앞 배치 B1: …' 설명도 새 이름으로
+            diffs = mixDiffs(v.mixes);
+            diffs.forEach((df, r) => { if (df && df.prevMi === mi) refreshDiff(r); });
+          }
+          if (f === "change") memoEdited(el, m);
         }
       };
       el.oninput = handler;
@@ -922,6 +1078,7 @@ export function renderDrawer() {
         : (v.mixes || []).some((m) => m.mattingPct != null || m.mattingG != null);
       v._showMatting = !cur;
       renderDrawer();
+      refocus("[data-matttog]");
     };
     $$("[data-lab]").forEach((el) => (el.onclick = () => {
       const mi = Number(el.dataset.lab);
@@ -974,16 +1131,19 @@ export function renderDrawer() {
         addInkTag(t);
       }
       renderDrawer();
+      // 열을 더했으면 그 칸으로 바로(값을 칠 수 있게), 뺐으면 누른 태그에 초점을 둔다
+      if (isOn || !focusInkCell(t)) refocus(`[data-inkadd="${CSS.escape(t)}"]`);
     }));
     const inkNew = $("#ink-new");
     if (inkNew) inkNew.onkeydown = (e) => {
-      if (e.key !== "Enter") return;
+      if (e.key !== "Enter" || e.isComposing) return;
       e.preventDefault();
       const t = addInkTag(inkNew.value);
       if (!t) return;
       v._inkCols = v._inkCols || [];
       if (!v._inkCols.includes(t)) v._inkCols.push(t);
       renderDrawer();
+      if (!focusInkCell(t)) refocus("#ink-new");
     };
     $$("[data-delmix]").forEach((el) => (el.onclick = async () => {
       const di = Number(el.dataset.delmix);
@@ -1098,7 +1258,7 @@ export function renderDrawer() {
       v.mixes.push(c);
       renderDrawer();
       focusRow(v.mixes.length - 1);
-      toast(`${layer || "도수 없음"} ${c.batch} — 앞 배치를 복사했어요. 바꾼 값과 변경 메모를 적어 주세요`, 2600);
+      toast(`${layer || "도수 없음"} ${c.batch} — 앞 배치를 복사했어요. 바꾼 칸은 파랗게 표시되고 변경 메모에 저절로 적혀요`, 2800);
     }));
     $$("[data-blankbatch]").forEach((b) => (b.onclick = () => {
       const layer = b.dataset.blankbatch;
@@ -1121,7 +1281,8 @@ export function renderDrawer() {
       v.mixes.push(m);
       renderDrawer();
       focusRow(v.mixes.length - 1);
-      toast(`${layer} 추가 — 동판 ${m.plate || "없음"} · 배치 ${m.batch}. 잉크 값을 적어 주세요 (첨가제는 흔한 비율로 채워 뒀어요)`, 3000);
+      const inkCell = document.querySelector('table.mix-edit [data-mf^="ink:"]');
+      toast(`${layer} 추가 — 동판 ${m.plate || "없음"} · 배치 ${m.batch}. ${inkCell ? "잉크 값을 적어 주세요" : "잉크 태그를 누르거나 이름을 적어 열을 만드세요"} (첨가제는 흔한 비율로 채워 뒀어요)`, 3200);
     };
     const linkBtn = $("#link-same");
     if (linkBtn) linkBtn.onclick = async () => {
@@ -1159,6 +1320,14 @@ export function renderDrawer() {
       toast(picks.length + "건 복제 → " + vName(tv) + " · 배치번호를 새로 입력하세요");
       renderDrawer();
     };
+    // 다시 그린 뒤에도(줄 삭제 · 도수 옮기기 · 열 빼기) 저절로 적은 변경 메모가 새 앞 배치를 따라가게
+    (v.mixes || []).forEach((_, mi) => syncMemo(mi));
+    // 잉크 열을 더할 때 갈 줄 — 마지막으로 적던 줄
+    const tbl = $("table.mix-edit");
+    if (tbl) tbl.addEventListener("focusin", (e) => {
+      const tr = e.target.closest("tr[data-mi]");
+      if (tr) E.mixFocus = { vid: v.id, mi: Number(tr.dataset.mi) };
+    });
   }
 
   if (E.tab === "images") {

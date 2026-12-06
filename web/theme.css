@@ -37,6 +37,7 @@
   --req:#7E22CE; --req-bg:#FAF5FF; --req-ring:#E9D5FF; --req-dot:#A855F7;
   --warn:#A16207; --warn-bg:#FEFCE8; --warn-ring:#FEF08A; --warn-dot:#EAB308;
   --ng:#B91C1C; --ng-bg:#FEF2F2; --ng-ring:#FECACA; --ng-dot:#EF4444;
+  --chg-bg:#EAF2FE; --chg-line:#93B8EA;   /* 앞 배치와 바뀐 칸(배합 표 · 배치 비교) — 노랑(고칠 곳)과 겹치지 않게 */
   --danger:#C2261D;
 
   /* 모양 — shadcn --radius 10px, 요청서 범위 6~10px */

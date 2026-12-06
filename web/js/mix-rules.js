@@ -6,6 +6,8 @@
  *   · 숫자 칸 읽기(쉼표 소수 1,5 도 받는다 · 음수·글자는 틀림) · 실측 LAB 칸 읽기(음수 · 범위)
  *   · 도수 이름 맞추기(2 → 2도)
  *   · 저장 전에 알려 줄 문제(배치 이름 없음 · 같은 도수·배치·동판 중복 — DB 로 보낼 때 건너뛰게 되는 줄)
+ *   · 배합비: 잉크 비율(잉크 합 대비 %) · 첨가제 g ↔ % 환산 · 배치 총량
+ *   · 앞 배치와 바뀐 점(같은 도수에서 화면상 바로 위 배치와 칸마다 비교 · 변경 메모용 한 줄 요약)
  *
  * DB 키는 (도수 패턴 코드, 도수, 배치, 동판)이다(server.py _plan_push). 같은 컬러 안에서 이 넷이 겹치면
  * 한 줄만 DB 에 들어가고 나머지는 '중복'으로 건너뛴다 — 입력하는 자리에서 미리 보여 준다.
@@ -204,4 +206,106 @@ export function mixIssues(mixes, plateOf) {
     else if (loose.get(key(m, true)) > 1) out.push("case");
     return out;
   });
+}
+
+/* ---------------- 배합비 — 잉크 비율 · 첨가제 g ↔ % · 앞 배치와 바뀐 점 ---------------- */
+
+const num = (x) => (x === "" || x == null || typeof x === "boolean" || !Number.isFinite(Number(x)) ? null : Number(x));
+const plain = (x) => String(Math.round(x * 1000) / 1000);        // 0.1+0.2 같은 부동소수 흔적 없이
+
+/** 칸 아래 작은 글씨용 g — 10g 미만은 소수 둘째 자리, 그 이상은 첫째 자리까지(끝의 0 은 뗀다). 숫자가 아니면 "" */
+export function fmtG(x) {
+  const n = num(x);
+  if (n == null) return "";
+  const d = Math.abs(n) < 10 ? 100 : 10;
+  return String(Math.round(n * d) / d || 0);
+}
+/** 칸 아래 작은 글씨용 % — 소수 첫째 자리까지. 숫자가 아니면 "" */
+export function fmtPct(x) {
+  const n = num(x);
+  return n == null ? "" : String(Math.round(n * 10) / 10 || 0);
+}
+
+/**
+ * 첨가제(소광 · 신나 · 경화) 한 칸 — 적은 단위와 다른 단위로 바꾼 값.
+ *   g 로 적었으면 {src:"g", g, pct: 잉크 합 대비 %}, % 로 적었으면 {src:"pct", pct, g: 잉크 합 × % ÷ 100}.
+ *   잉크 합이 0 이면 바꾼 값은 null. 비어 있으면 null. (편집기 칸과 같은 순서 — g 가 있으면 g)
+ * @param k "matting" | "thinner" | "hardener"
+ */
+export function addAmount(m, k) {
+  if (!m) return null;
+  const sum = inkSum(m);
+  const g = num(m[k + "G"]), p = num(m[k + "Pct"]);
+  if (g != null) return { src: "g", g, pct: sum > 0 ? (g / sum) * 100 : null };
+  if (p != null) return { src: "pct", pct: p, g: sum > 0 ? (sum * p) / 100 : null };
+  return null;
+}
+
+/**
+ * 잉크 비율(잉크 합 대비 %) — 값이 있는 잉크가 둘 이상일 때만 돌려준다(하나뿐이면 늘 100% 라 보일 것이 없다).
+ * @returns {이름: %} (반올림하지 않은 값)
+ */
+export function inkShares(m) {
+  const vals = Object.entries((m && m.inks) || {}).map(([k, x]) => [k, num(x)]).filter(([, x]) => x != null && x >= 0);
+  const sum = vals.reduce((a, [, x]) => a + x, 0);
+  if (!(sum > 0) || vals.filter(([, x]) => x > 0).length < 2) return {};
+  return Object.fromEntries(vals.map(([k, x]) => [k, (x / sum) * 100]));
+}
+
+/** 배치 총량(g) — 잉크 합 + g 로 바꿀 수 있는 첨가제. 잉크가 없으면 0 */
+export function mixTotal(m) {
+  const sum = inkSum(m);
+  if (!(sum > 0)) return 0;
+  const add = ["matting", "thinner", "hardener"].reduce((a, k) => {
+    const x = addAmount(m, k);
+    return a + (x && x.g != null ? x.g : 0);
+  }, 0);
+  return Math.round((sum + add) * 1000) / 1000;
+}
+
+/**
+ * 같은 도수에서 화면상 바로 위 배치(앞 배치)의 인덱스 — 첫 배치는 -1. 화면 순서(mixOrder)를 따른다.
+ */
+export function prevInLayer(mixes) {
+  const ms = mixes || [];
+  const prev = ms.map(() => -1);
+  const last = new Map();
+  mixOrder(ms).forEach((i) => {
+    const l = s(ms[i] && ms[i].layer);
+    if (last.has(l)) prev[i] = last.get(l);
+    last.set(l, i);
+  });
+  return prev;
+}
+
+const ADD_LABEL = { matting: "소광", thinner: "신나", hardener: "경화" };
+
+/**
+ * 앞 배치와 바뀐 점 — 칸마다 {from, to} 와 변경 메모용 한 줄 요약.
+ *   잉크: 없던 잉크는 0 에서, 뺀 잉크는 0 으로(BK 5→4 · WH 0→3 · RD 2→0)
+ *   첨가제: 적은 단위 그대로(신나 30%→25% · 경화 10g→12g) — 단위만 바뀌어도 바뀐 것으로 본다
+ * @param prev 앞 배치(없으면 바뀐 점 없음)
+ * @param opt  {order(names): 잉크 표시 순서, name(n): 잉크 표시 이름}
+ * @returns {cells, text} — cells 의 키는 편집기 입력칸 이름(data-mf: "ink:BK" · "thinnerG")과 같다
+ */
+export function batchDiff(prev, m, opt) {
+  const o = opt || {};
+  const cells = {}, parts = [];
+  if (!prev || !m) return { cells, text: "" };
+  const a = prev.inks || {}, b = m.inks || {};
+  const names0 = Array.from(new Set([...Object.keys(a), ...Object.keys(b)]));
+  (o.order ? o.order(names0) : names0).forEach((k) => {
+    const x = num(a[k]) || 0, y = num(b[k]) || 0;
+    if (x === y) return;
+    cells["ink:" + k] = { from: plain(x), to: plain(y) };
+    parts.push(`${o.name ? o.name(k) : k} ${plain(x)}→${plain(y)}`);
+  });
+  const t = (v) => (v == null ? "0" : v.src === "pct" ? `${plain(v.pct)}%` : `${plain(v.g)}g`);
+  ["matting", "thinner", "hardener"].forEach((k) => {
+    const x = t(addAmount(prev, k)), y = t(addAmount(m, k));
+    if (x === y) return;
+    cells[k + "G"] = { from: x, to: y };
+    parts.push(`${ADD_LABEL[k]} ${x}→${y}`);
+  });
+  return { cells, text: parts.join(" · ") };
 }
