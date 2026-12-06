@@ -204,7 +204,7 @@ export async function openInkMaster({ onlyMissing = false, onSaved } = {}) {
     dirty = false;
     await loadInkCatalog().catch(() => {});      // 못 읽으면 배합 탭 잉크 줄이 오류와 [다시 불러오기]를 보여 준다
     dlg.close();
-    toast(`잉크 마스터를 저장했어요 — ${changed.length}개 (｡•̀ᴗ-)✧`, 2200);
+    toast(`잉크 마스터를 저장했어요 — ${changed.length}개`, 2200);
     if (onSaved) onSaved(changed);
   };
 }
