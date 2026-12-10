@@ -1,6 +1,6 @@
 /* RDP 시편 아카이브 — 편집 서랍 (기본 · 컬러 · 배합 · 이미지 · JSON) */
 import { KIND_LABEL, parsePatternCode } from "./report-rules.js";
-import { normMonth } from "./csv-import.js";
+import { YEAR_MAX, YEAR_MIN, normDate, normMonth } from "./csv-import.js";
 import { statusChoices } from "./table-rules.js";
 import { $, $$, App, RESULT_LABEL, apiDelete, apiGet, apiPost, apiPut, byId, clone, colorNameFor, confirmDialog, conflictText, deriveId, esc, flushNewPhotos, imgUrl, markSaved, normalizeDoc, remapPid, revOf, saveLS, toast, todayLocal, vName } from "./core.js";
 import { renderCatalog } from "./catalog.js";
@@ -64,7 +64,28 @@ export function openEditor(pid, vid, draft) {
   $("#drawer-close").focus({ preventScroll: true });
 }
 function isDirty() {
-  return !!(E.draft && E.origJson && JSON.stringify(E.draft) !== E.origJson);
+  // JSON 탭에서 문법이 틀린 채 고치던 글은 아직 E.draft 에 안 들어갔다 — 그것도 '저장 안 한 변경'이다(전에는 묻지 않고 닫혔다)
+  return !!(E.draft && E.origJson && (JSON.stringify(E.draft) !== E.origJson || (E.tab === "json" && E.jsonErr)));
+}
+
+/** 편집 서랍이 열려 있고 저장 안 한 변경이 있나 — 새로고침 · 탭 닫기 경고(main.js) */
+export function editorDirty() {
+  const dr = $("#drawer");
+  return !!(dr && dr.classList.contains("on")) && isDirty();
+}
+
+/**
+ * JSON 탭에 문법 오류가 있으면 다른 탭 · 샘플로 못 간다. 안내만 하고 글상자는 다시 그리지 않는다 —
+ * 다시 그리면 고치던 글이 마지막 바른 JSON 으로 돌아가 사라졌다(오류 표시는 남아 계속 막혔다). 막았으면 true
+ */
+export function jsonBlocked() {
+  if (!(E.tab === "json" && E.jsonErr)) return false;
+  E.msg = "JSON 오류를 먼저 고치세요 — " + E.jsonErr;
+  const msg = $("#drawer-msg");
+  if (msg) { msg.textContent = E.msg; msg.className = "msg err"; }
+  const ta = $("#jsonarea");
+  if (ta) ta.focus();
+  return true;
 }
 
 export async function closeEditor(force) {
@@ -377,7 +398,7 @@ function renderVars() {
     `<button class="dv${i === E.vIdx ? " on" : ""}" data-vsw="${i}" title="${esc(vName(x))}">${esc(vName(x) || "샘플 " + (i + 1))}${x.colorCode && vName(x) !== x.colorCode ? `<i>${esc(x.colorCode)}</i>` : ""}</button>`).join("");
   $$("[data-vsw]").forEach((b) => (b.onclick = () => {
     const i = Number(b.dataset.vsw);
-    if (i === E.vIdx) return;
+    if (i === E.vIdx || jsonBlocked()) return;
     E.vIdx = i;
     renderVars();
     renderDrawer();
@@ -768,6 +789,10 @@ export function renderDrawer() {
       const val = dateInputValue(all.value);
       const vars = E.draft.variations || [];
       if (!val) return;   // 비우면 아무것도 바꾸지 않는다
+      if (!normDate(val)) {   // 입력기에 '99999'를 치면 '0999-09-09' — 모든 컬러에 퍼지기 전에 막는다
+        toast(`작업일을 확인해 주세요 — ${val} (${YEAR_MIN}~${YEAR_MAX}년 날짜만 넣을 수 있어요)`, 4000);
+        all.value = ""; return;
+      }
       const uniq = Array.from(new Set(vars.map((x) => dateInputValue(x.date)).filter(Boolean)));
       if (uniq.length > 1 && !(await confirmDialog({ title: `컬러 ${vars.length}개의 작업일을 모두 바꿀까요?`, body: `${val} 로 바뀝니다.`, ok: "바꾸기" }))) {
         all.value = ""; return;
@@ -1672,7 +1697,8 @@ export function renderDrawer() {
     try {
       await apiDelete(`/api/patterns/${encodeURIComponent(E.draft.id)}`, revOf(byId(E.draft.id)));
       App.patterns = App.patterns.filter((x) => x.id !== E.draft.id);
-      closeEditor(); location.hash = ""; renderCatalog(); renderCart();
+      // 이미 지웠다 — '저장하지 않은 변경' 확인창을 띄우지 않고 닫는다([취소]를 누르면 지운 시편의 서랍이 남았다)
+      closeEditor(true); location.hash = ""; renderCatalog(); renderCart();
       toast("삭제됨");
     } catch (e) { E.msg = "삭제 실패: " + e.message; renderDrawer(); }
   };
@@ -1713,6 +1739,19 @@ export async function saveDraft() {
       const dm = normMonth(d.pattern.devDate);
       if (!dm) { E.msg = "개발 시점은 2025-02 형식으로 적어 주세요"; E.tab = "base"; syncTabs(); renderDrawer(); return; }
       d.pattern.devDate = dm;
+    }
+    // 작업일 — 입력기에 '99999'를 치면 '0999-09-09'가 들어온다. 이번에 고친 컬러만 본다(옛 자료의 다른 적기 방식은 그대로 둔다)
+    {
+      const before = new Map(((orig && orig.variations) || []).map((x) => [x && x.id, String((x && x.date) || "")]));
+      const bad = (d.variations || []).findIndex((x) => {
+        const t = String((x && x.date) || "").trim();
+        return t && t !== before.get(x.id) && !normDate(t);
+      });
+      if (bad >= 0) {
+        const bv = d.variations[bad];
+        E.msg = `작업일을 확인해 주세요 — ${vName(bv) || `${bad + 1}번째 컬러`}: ${bv.date} (${YEAR_MIN}~${YEAR_MAX}년 날짜)`;
+        E.tab = "base"; E.workMode = "var"; E.vIdx = bad; syncTabs(); renderDrawer(); return;
+      }
     }
     if (E.isNew) {
       if (!d.project) { E.msg = "대표 제안차종을 입력하세요"; E.tab = "base"; syncTabs(); renderDrawer(); return; }

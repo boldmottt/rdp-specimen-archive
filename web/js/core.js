@@ -4,6 +4,9 @@ import { keepDraft } from "./people-rules.js";
 
 export const $ = (s, r) => (r || document).querySelector(s);
 export const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+/** 주소 조각 풀기 — 깨진 % 인코딩(손으로 고친 주소 · 잘린 링크)이면 그대로 쓴다(예외로 화면이 멈추지 않게) */
+export function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return String(s); } }
+
 export const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // 안전한 HTML 조립: html`<b>${값}</b>`은 값을 자동으로 이스케이프한다 (esc를 빠뜨려도 안전).
@@ -83,6 +86,28 @@ export function claimDraft(me) {
     } catch (e) {}
   }
   try { localStorage.setItem(LS_WHO, me || ""); } catch (e) {}
+}
+
+/**
+ * 같은 브라우저의 다른 탭에서 제안 바구니 · 제안서 초안을 고치면 이 탭도 따라간다.
+ *   안 따라가면 이 탭의 옛 바구니가 다음 저장 때 다른 탭의 변경을 덮었다(뺀 컬러가 되살아남).
+ *   서버로 다시 보내지 않는다 — 고친 탭이 이미 보냈다. onChange("cart" | "prop") 로 화면을 맞춘다.
+ */
+export function bindDraftSync(onChange) {
+  window.addEventListener("storage", (e) => {
+    if ((e.key !== LS_CART && e.key !== LS_PROP) || e.newValue == null) return;
+    let v;
+    try { v = JSON.parse(e.newValue); } catch (err) { return; }
+    if (e.key === LS_CART) {
+      if (!Array.isArray(v)) return;
+      App.cart = v;
+    } else {
+      if (!v || typeof v !== "object" || Array.isArray(v)) return;
+      Object.keys(App.prop).forEach((k) => delete App.prop[k]);
+      Object.assign(App.prop, v);
+    }
+    onChange(e.key === LS_CART ? "cart" : "prop");
+  });
 }
 
 /** 초안을 이 브라우저에만 적는다(서버로는 안 보낸다 — 서버에서 받은 것을 그대로 다시 올리지 않게) */
@@ -258,7 +283,10 @@ export function confirmDialog({ title = "확인", body = "", ok = "확인", canc
     dlg.querySelector('[data-cf="no"]').onclick = () => finish(false);
     dlg.querySelector('[data-cf="yes"]').onclick = () => finish(true);
     dlg.oncancel = (e) => { e.preventDefault(); finish(false); };   // Esc = 취소
-    dlg.onclose = () => finish(false);
+    // close 이벤트는 닫은 다음 차례(task)에 온다. 확인창 두 개가 잇달아 뜨면(ID 변경 → 구분 표기 확인 등)
+    // 첫째 창의 늦은 close 가 둘째 창의 이 처리기로 들어와 둘째 창이 보이지도 않고 '취소'로 끝났다 —
+    // 창이 다시 열려 있으면 앞 창의 이벤트이니 무시한다
+    dlg.onclose = () => { if (!dlg.open) finish(false); };
     dlg.showModal();
     dlg.querySelector('[data-cf="no"]').focus();
   });

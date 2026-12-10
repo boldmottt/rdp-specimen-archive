@@ -51,7 +51,7 @@
     const L = S.lib || {};
     const n = (L.inks || []).length, s = (L.substrates || []).length, p = (L.plates || []).length;
     $("#status").innerHTML = `라이브러리: 잉크 <b>${n}</b> · 도장 시편 <b>${s}</b> · 동판 <b>${p}</b>`
-      + (L.updatedAt ? ` · 저장 ${esc(L.updatedAt.replace("T", " "))}` : " · <span class=\"bad\">아직 저장된 라이브러리가 없습니다</span>")
+      + (L.updatedAt ? ` · 저장 ${esc(L.updatedAt.replace("T", " ").slice(0, 16))}` : " · <span class=\"bad\">아직 저장된 라이브러리가 없습니다</span>")
       + (S.dirty ? ` · <span class="bad">저장 안 한 변경 있음</span>` : "");
   }
 

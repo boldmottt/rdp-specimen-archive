@@ -563,6 +563,8 @@ a:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible,
 .cmp-stack{display:flex;flex-direction:column;gap:3mm}
 .cmp-cell{position:relative}
 .cmp-cell img{width:170mm;height:70mm;object-fit:cover;display:block;background:#efede8}
+/* 사진 없는 컬러 자리 — 전에는 style="width:170mm" 로 박혀 휴대폰 규칙이 못 줄였다(theme.css 휴대폰 블록에서 100%) */
+.cmp-ph{width:170mm;height:70mm;background:#efede8}
 .cmp-cell .ab{position:absolute;left:0;top:0;background:#141517;color:#fff;font-family:var(--mono);font-size:9pt;font-weight:600;line-height:1;padding:2.4mm 3mm;letter-spacing:.12em}
 .cmp-legend{margin-top:3.5mm;display:flex;flex-direction:column;gap:1.6mm}
 .cmp-legend>div{display:grid;grid-template-columns:6mm 46mm auto;gap:0;font-size:10px;color:#5b5f66;align-items:baseline}

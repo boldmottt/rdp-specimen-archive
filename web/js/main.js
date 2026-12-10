@@ -1,5 +1,5 @@
 /* RDP 시편 아카이브 — 라우터 · 부팅 (진입점) */
-import { $, $$, App, apiGet, claimDraft, clearNewPhotos, esc, loadLS, normalizeDoc, saveLS, saveSmart, toast, writeLocalDraft } from "./core.js";
+import { $, $$, App, apiGet, bindDraftSync, claimDraft, clearNewPhotos, esc, loadLS, normalizeDoc, safeDecode, saveLS, saveSmart, toast, writeLocalDraft } from "./core.js";
 import { bindWhoSync, loadMe, paintWho } from "./who.js";
 import { renderCatalog, saveNewPattern } from "./catalog.js";
 import { setShow, paintShowSeg } from "./showroom.js";
@@ -10,7 +10,7 @@ import { renderPlates } from "./plates-page.js";
 import { renderCompare } from "./compare-page.js";
 import { renderTidy } from "./tidy-page.js";
 import { renderReport } from "./report-page.js";
-import { E, closeEditor, newDoc, openEditor, renderDrawer, saveDraft, syncTabs } from "./editor.js";
+import { E, closeEditor, editorDirty, jsonBlocked, newDoc, openEditor, renderDrawer, saveDraft, syncTabs } from "./editor.js";
 import { bindCrop, closeCrop } from "./crop.js";
 import { draftHasContent } from "./worklog-draft.js";
 import { ART } from "./icons.js";
@@ -40,7 +40,7 @@ export function rerender() {
     renderCart();
   } else if (h.indexOf("/p/") === 0) {
     const parts = h.slice(3).split("/");
-    renderDetail(decodeURIComponent(parts[0]), parts[1] ? decodeURIComponent(parts[1]) : null);
+    renderDetail(safeDecode(parts[0]), parts[1] ? safeDecode(parts[1]) : null);
     renderCart();
   } else if (h === "/compare") {
     renderCompare();
@@ -51,13 +51,13 @@ export function rerender() {
   } else if (h === "/plates") {
     renderPlates();
   } else if (h.indexOf("/board/") === 0) {
-    renderBoard(decodeURIComponent(h.slice("/board/".length)));
+    renderBoard(safeDecode(h.slice("/board/".length)));
   } else if (h === "/proposal") {
     renderProposal();
   } else if (h === "/proposals") {
     renderArchive();
   } else if (h.indexOf("/proposals/") === 0) {
-    renderArchived(decodeURIComponent(h.slice("/proposals/".length)));
+    renderArchived(safeDecode(h.slice("/proposals/".length)));
   } else {
     renderCatalog();
     renderCart();
@@ -115,7 +115,7 @@ async function boot() {
   });
   $("#drawer-save").onclick = saveDraft;
   $$("#drawer-tabs button").forEach((b) => (b.onclick = () => {
-    if (E.tab === "json" && E.jsonErr) { E.msg = "JSON 오류를 먼저 고치세요 — " + E.jsonErr; renderDrawer(); return; }
+    if (jsonBlocked()) return;   // 고치던 JSON 글은 그대로 두고 안내만
     E.tab = b.dataset.tab; syncTabs(); renderDrawer();
   }));
 
@@ -180,6 +180,29 @@ async function boot() {
     else if (App.patterns.length > 150) qTimer = setTimeout(() => { if (!location.hash || location.hash === "#") renderCatalog(); }, 120);
     else renderCatalog();
   });
+  // 검색창 Enter — 결과가 하나면 바로 열고, 여럿이면 첫 결과로 포커스(전에는 아무 일도 없어 Tab 을 40번 넘게 눌러야 했다).
+  //   한글 조합 중 Enter 는 글자를 확정하는 것이라 건드리지 않는다
+  $("#search").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (location.hash && location.hash !== "#") return;
+    const links = $$('#view .card a.media, #view td[data-col="code"] a, #view a.kc-t').filter((a) => a.offsetParent !== null);
+    if (!links.length) return;
+    e.preventDefault();
+    const hrefs = new Set(links.map((a) => a.getAttribute("href")));
+    if (hrefs.size === 1) { location.hash = links[0].getAttribute("href"); return; }
+    links[0].focus();
+    links[0].scrollIntoView({ block: "nearest" });
+  });
+  // 같은 브라우저의 다른 탭이 바구니 · 제안서 초안을 고치면 이 탭 화면도 맞춘다.
+  //   입력 중이면(제안서 칸 · 인라인 칸) 다시 그리지 않는다 — 값은 이미 맞춰졌고 다음 화면부터 보인다
+  bindDraftSync(() => {
+    renderCart();
+    const ae = document.activeElement;
+    const typing = ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable);
+    if (typing || $("#drawer").classList.contains("on") || document.querySelector("dialog[open]")) return;
+    const h = location.hash;
+    if (!h || h === "#" || h === "#/proposal" || h.indexOf("#/p/") === 0) rerender();
+  });
   document.addEventListener("keydown", (e) => {
     const ae = document.activeElement;
     const typing = ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable);
@@ -219,6 +242,14 @@ async function boot() {
       if (typing) { ae.blur(); return; }
       if (location.hash) location.hash = "";
     }
+  });
+
+  // 새로고침 · 탭 닫기 — 새 시편 초안(메모리에만 있다)이나 편집 서랍의 저장 안 한 변경이 있으면 브라우저가 한 번 묻는다
+  //   (전에는 칸을 채우다 F5 를 누르면 아무 경고 없이 사라졌다)
+  window.addEventListener("beforeunload", (e) => {
+    if (!(editorDirty() || draftHasContent(App.newDraft) || (App.newPhotos || []).length)) return;
+    e.preventDefault();
+    e.returnValue = "";   // 옛 브라우저는 이 값이 있어야 묻는다
   });
 
   try {

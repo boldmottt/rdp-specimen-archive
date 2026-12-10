@@ -387,6 +387,18 @@ input[type=checkbox],input[type=radio]{accent-color:var(--brand-700)}
 .s-cover .cov-top:has(.cov-logo){align-items:flex-end}
 .cov-brand.has-logo{margin:0 auto 0 6mm;padding-left:6mm;border-left:1px solid var(--line);align-self:center}
 .cov-brand.has-logo:before{display:none}
+/* 휴대폰에서 제안서 미리보기 — 종이 여백(16mm 20mm)이 styles.css 의 휴대폰 여백(16px)을 덮어 화면의 40%를 먹었고,
+   표지 머리(로고 · 브랜드 · 날짜)가 한 줄로 밀려 작은 화면(320px)에서 문서가 가로로 넘쳤다. 인쇄는 그대로(@media print 여백) */
+@media screen and (max-width:760px){
+  .sheet{padding:16px}
+  .s-cover .cov-top{flex-wrap:wrap;gap:8px 14px}   /* 같은 줄 사이만 띄운다(줄 첫머리엔 여백 없음) */
+  .cov-brand.has-logo{margin-left:0;padding-left:0;border-left:0}   /* 줄이 바뀌면 구분선이 줄 첫머리에 남는다 — 간격(gap)으로 */
+  .cov-top .dt{margin-left:auto}
+  .prop-layout>*{min-width:0}
+  /* 실물 크기(170×70mm) 사진 · 비교 사진 — styles.css 의 '.cmp-cell img{width:170mm}'가 휴대폰 규칙 뒤에 있어
+     휴대폰에서도 170mm(643px)로 남아 같은 컬러 둘 이상 담은 제안서가 가로로 넘쳤다 */
+  .p-img,.cmp-cell img,.cmp-ph{width:100%;height:auto;aspect-ratio:170/70}
+}
 .foot-logo{height:2.8mm;width:auto;vertical-align:-.5mm;margin-right:2mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 
 /* ── v4: 제안서 브랜드 포인트 (표지 맨 위 오렌지 띠 · 제안 포인트 선) ── */

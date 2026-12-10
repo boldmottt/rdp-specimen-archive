@@ -12,9 +12,27 @@ import { CSV_HEAD, CSV_WORK_HEAD } from "./bulk-rules.js";
 import { STATUS_ORDER } from "./table-rules.js";
 import { cleanVarWork, WORK_VAR_KEYS } from "./work.js";
 
-/** RFC 4180 CSV — 따옴표 안 쉼표·줄바꿈·"" 처리, BOM·CRLF 허용 */
+/**
+ * 구분자 — 첫 줄(머리줄)에서 따옴표 밖의 쉼표 · 탭 · 세미콜론을 세어 가장 많은 것.
+ * 유럽식 엑셀은 ';', 엑셀 '유니코드 텍스트'와 시트에서 복사한 표는 탭이다(전에는 '모르는 머리줄'로 거부했다)
+ */
+export function sniffDelim(text) {
+  const s = String(text || "");
+  const n = { ",": 0, "\t": 0, ";": 0 };
+  let q = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"') q = !q;
+    else if (!q && (c === "\n" || c === "\r")) break;
+    else if (!q && c in n) n[c]++;
+  }
+  return n["\t"] > n[","] && n["\t"] >= n[";"] ? "\t" : n[";"] > n[","] ? ";" : ",";
+}
+
+/** RFC 4180 CSV — 따옴표 안 쉼표·줄바꿈·"" 처리, BOM·CRLF 허용 · 구분자는 sniffDelim */
 export function parseCsv(text) {
   const s = String(text || "").replace(/^\uFEFF/, "");
+  const delim = sniffDelim(s);
   const rows = [];
   let row = [], cell = "", q = false;
   for (let i = 0; i < s.length; i++) {
@@ -23,7 +41,7 @@ export function parseCsv(text) {
       if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
       else cell += c;
     } else if (c === '"') q = true;
-    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === delim) { row.push(cell); cell = ""; }
     else if (c === "\n" || c === "\r") {
       if (c === "\r" && s[i + 1] === "\n") i++;
       row.push(cell); rows.push(row); row = []; cell = "";
@@ -56,11 +74,19 @@ const VIEW_ONLY = new Set(["배합수"].map(key));
 
 const clean = (x) => String(x == null ? "" : x).replace(/^'(?=[=+\-@\t\r])/, "").trim();   // 내보내기의 수식 방지 ' 를 뗀다
 const low = (x) => clean(x).toLowerCase();
+/* 한 줄 칸에 엑셀 셀 줄바꿈(Alt+Enter)이 들어오면 편집기 입력칸에서 줄이 조용히 사라진다 —
+   목록 칸(태그 · 차종 · 동판)은 쉼표로, 나머지는 공백으로 바꾼다. 메모만 줄바꿈을 살린다 */
+const LIST_CELLS = new Set(["tags", "vehicles", "colorVehicles", "plates"]);
+const oneLine = (f, x) => (f === "note" ? x : x.replace(/\s*[\r\n]+\s*/g, LIST_CELLS.has(f) ? ", " : " "));
+
+/** 받아 주는 연도 — 날짜 입력기에 '99999'를 치면 '0999-09-09'가 되는 것 같은 오타를 막는다(표 · 시편 화면 · 편집기 · CSV 같은 규칙) */
+export const YEAR_MIN = 1900, YEAR_MAX = 2100;
+const okYear = (y) => y >= YEAR_MIN && y <= YEAR_MAX;
 
 /**
  * 'YYYY-MM-DD' · 'YYYY.MM.DD' · 'YYYY/M/D' → 'YYYY-MM-DD', 빈 값은 "", 틀리면 null.
  * 스프레드시트가 흔히 내보내는 꼴도 받는다: '2026. 10. 31'(구글 시트 한국어) · '2026-10-31 0:00'(엑셀 날짜+시간) · '20261031'.
- * 표 보기의 작업일 칸도 이 함수로 읽는다(views.js).
+ * 표 보기 · 시편 화면 · 편집기의 작업일 칸도 이 함수로 읽는다(연도 1900~2100).
  */
 export function normDate(x) {
   const t = clean(x);
@@ -68,6 +94,7 @@ export function normDate(x) {
   const m = /^(\d{4})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})\.?(?:[ T].*)?$/.exec(t) || /^(\d{4})(\d{2})(\d{2})$/.exec(t);
   if (!m) return null;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (!okYear(y)) return null;
   const dt = new Date(Date.UTC(y, mo - 1, d));
   if (dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
   return `${m[1]}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
@@ -83,7 +110,7 @@ export function normMonth(x) {
   const d = normDate(t);
   if (d) return d.slice(0, 7);
   const m = /^(\d{4})\s*[-./]?\s*(\d{1,2})\.?$/.exec(t);
-  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return null;
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12 || !okYear(Number(m[1]))) return null;
   return `${m[1]}-${m[2].padStart(2, "0")}`;
 }
 
@@ -148,11 +175,11 @@ export function buildImport(rows, patterns, opt) {
   rows.slice(1).forEach((r, i) => {
     const line = i + 2;
     const o = {};
-    head.forEach((f, k) => { if (f) o[f] = clean(r[k]); });
+    head.forEach((f, k) => { if (f) o[f] = oneLine(f, clean(r[k])); });
     if (!o.project || !o.code) { errors.push({ line, msg: "대표 제안차종·패턴코드는 꼭 있어야 합니다" }); return; }
     if (!o.colorCode && !o.colorName) { errors.push({ line, msg: "컬러코드나 컬러명 중 하나는 있어야 합니다" }); return; }
     const date = normDate(o.date);
-    if (date === null) { errors.push({ line, msg: `작업일 형식이 틀립니다: ${o.date} (예: 2026-10-31)` }); return; }
+    if (date === null) { errors.push({ line, msg: `작업일 형식이 틀립니다: ${o.date} (예: 2026-10-31 · ${YEAR_MIN}~${YEAR_MAX}년)` }); return; }
     o.date = date;
     const id = opt.deriveId(o.project, o.code);
     if (!id) { errors.push({ line, msg: "대표 제안차종·패턴코드에 영문이나 숫자가 하나는 있어야 합니다(파일 이름)" }); return; }

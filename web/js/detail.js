@@ -380,7 +380,11 @@ export function renderDetail(pid, vid, override) {
   document.body.classList.remove("prop-mode");
   const isNew = !!override;
   const p = override || byId(pid);
-  if (!p) { location.hash = ""; return; }
+  if (!p) {
+    // 이름이 바뀌었거나 지운 시편의 링크 — 말없이 목차로 가면 왜 왔는지 모른다
+    if (pid) toast(`'${pid}' 시편을 찾을 수 없어요 — 이름이 바뀌었거나 지워졌을 수 있어요`, 5000);
+    location.hash = ""; return;
+  }
   const v = varOf(p, vid) || p.variations[0];
   p._sel = v.id;
   const vars = p.variations || [];

@@ -286,7 +286,7 @@ function pageCompare(m, ctx, it, vars, idx, total, part, parts) {
         <div class="pname">${pname(pt)}${parts > 1 ? ` (계속 ${part}/${parts})` : ""}</div>
       </div>
       <div class="cmp-stack">${vars.map((v, i) => html`<div class="cmp-cell">
-        ${imgTag(ctx, pt, v, "", '<div style="width:170mm;height:70mm;background:#efede8"></div>')}
+        ${imgTag(ctx, pt, v, "", '<div class="cmp-ph"></div>')}
         <span class="ab">${letters[i]}</span>
       </div>`)}</div>
       <div class="cmp-legend">

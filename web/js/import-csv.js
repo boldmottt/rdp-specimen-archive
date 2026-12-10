@@ -13,6 +13,10 @@ import { newDoc } from "./editor.js";
 
 /** UTF-8 이 아니면(엑셀 한글 CSV) EUC-KR 로 읽는다 */
 export function decodeCsv(buf) {
+  // 엑셀 '유니코드 텍스트(*.txt)'는 BOM 이 붙은 UTF-16 — 그대로 읽으면 글자가 모두 깨져 '모르는 머리줄'이 됐다
+  const b = buf instanceof ArrayBuffer ? new Uint8Array(buf) : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (b.length >= 2 && b[0] === 0xFF && b[1] === 0xFE) return new TextDecoder("utf-16le").decode(b);
+  if (b.length >= 2 && b[0] === 0xFE && b[1] === 0xFF) return new TextDecoder("utf-16be").decode(b);
   try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); }
   catch (e) { return new TextDecoder("euc-kr").decode(buf); }
 }
@@ -82,7 +86,7 @@ export function openCsvImport(onDone) {
       머리줄은 <b>CSV로 내보내기</b>와 같아서, 내보낸 파일을 고쳐 다시 올릴 수 있어요.
       이미 있는 시편에는 <b>새 컬러만</b> 더합니다 — 있는 컬러와 패턴 정보는 덮어쓰지 않아요.</p>
     <div class="ci-tools"><button type="button" class="btn-line" id="ci-tpl">양식 내려받기</button>
-      <label class="btn-dark ci-file">CSV 파일 고르기<input type="file" accept=".csv,text/csv" hidden></label></div>
+      <label class="btn-dark ci-file">CSV 파일 고르기<input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" hidden></label></div>
     <div class="ci-body"></div>
     <div class="bulk-actions"><button type="button" class="btn-line" id="ci-cancel">취소</button>
       <button type="button" class="btn-dark" id="ci-go" disabled>등록</button></div>`;

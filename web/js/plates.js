@@ -1,5 +1,5 @@
 /* RDP 시편 아카이브 — 동판 정보 팝오버 */
-import { $, $$, App, apiGet, byId, esc, fmtDate, vName } from "./core.js";
+import { $, $$, App, apiGet, byId, esc, fmtDate, safeDecode, vName } from "./core.js";
 import { archivePlateUse } from "./plate-rules.js";
 
 /* ---------------- 동판 DB 정보 (잠깐 기억) ----------------
@@ -35,7 +35,7 @@ export async function showPlate(lot, anchor) {
   place();
   const info = await plateInfo(lot);
   if (pop.dataset.lot !== lot) return;          // 기다리는 사이 다른 동판을 눌렀다
-  const curPid = decodeURIComponent((location.hash.match(/#\/p\/([^/]+)/) || [])[1] || "");
+  const curPid = safeDecode((location.hash.match(/#\/p\/([^/]+)/) || [])[1] || "");
   // 아카이브 쪽은 동판 대장과 같은 규칙(archivePlateUse: 작업 정보 동판 · 도수별 동판 · 배합 줄의 동판) —
   // 팝오버와 대장이 다른 시편 목록을 보이지 않게. DB 에만 있는 등록(usedBy)은 덧붙인다.
   const rows = new Map();
