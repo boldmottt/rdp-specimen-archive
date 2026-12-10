@@ -267,6 +267,41 @@ class InkMappingTests(Base):
             server.apply_push("P", "W01", doc, plan)
         self.assertEqual(self.db_counts(), {})
 
+    def test_spot_ink_blocks_push_with_spot_reason(self):
+        """별색(여러 잉크를 미리 섞은 잉크)은 회사 DB에 칸이 없다 — 재료로 나눠 보내지 않고 막되, 이유에 별색이라고 적는다."""
+        old = server.lab_api.load_library(server.DATA).get("updatedAt", "")
+        lib = {"inks": [{"name": "800CL", "short_name": "CL", "db_ink": "CL"}],
+               "spots": [{"name": "SP-1(8:2)", "components": [{"ink": "CL", "parts": 80}, {"ink": "NEW", "parts": 20}]}]}
+        status, _ = server.lab_api.save_library(server.DATA, server.BACKUP, lib, old)
+        self.assertEqual(status, 200)
+        doc = pattern("P-W01", "P", "W01", [{"id": "v01", "mixes": [
+            mix("1도", "1", "26_028", inks={"sp-1(8:2)": 50, "CL": 5}),
+            mix("1도", "2", "26_028", inks={"CL": 5, "SP-1(8:2)": 0}),
+            mix("1도", "3", "26_028", inks={"CL": 5, "GOLD": 2})]}])
+        v = doc["variations"][0]
+        plan = server.plan_push(doc, [(v, [])])
+        self.assertEqual(plan["inserts"], [])
+        self.assertIn("별색", plan["blocked"])
+        self.assertIn("컬러연구소", plan["blocked"])          # GOLD 는 연결 없는 잉크
+        spot = [x for x in plan["ink_errors"] if x.get("spot")]
+        self.assertEqual([(x["batch"], x["reason"]) for x in spot],
+                         [("1", "별색 SP-1(8:2) 50g: 회사 DB에 별색 칸 없음 (재료 잉크로 나눠 보내지 않음)")])
+        other = [x["reason"] for x in plan["ink_errors"] if not x.get("spot")]
+        self.assertEqual(other, ["GOLD 2g: DB 연결 없음"])  # 0g 별색 줄은 문제 아님
+        with self.assertRaisesRegex(ValueError, "별색 SP-1"):
+            server.apply_push("P", "W01", doc, {})
+        with self.assertRaisesRegex(ValueError, "DB 비교 불가: 별색"):
+            server.diff_db(doc, [(v, [])])
+        self.assertEqual(self.db_counts(), {})
+        # 별색만 걸리면 잉크 연결 안내 없이 별색 이유만
+        v["mixes"] = v["mixes"][:2]
+        plan = server.plan_push(doc, [(v, [])])
+        self.assertNotIn("컬러연구소", plan["blocked"])
+        self.assertEqual([x.get("spot") for x in plan["ink_errors"]], [True])
+        # 별색이 없는 배합은 지금처럼 보낸다
+        v["mixes"] = v["mixes"][1:]
+        self.assertNotIn("blocked", server.plan_push(doc, [(v, [])]))
+
     def test_import_replaces_aliases_and_preserves_custom_inks(self):
         self.register()
         m = {"inks": {"YE-D": 10, "200YE-D": 5, "custom": 7}}

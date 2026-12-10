@@ -563,6 +563,8 @@ a:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible,
 .cmp-stack{display:flex;flex-direction:column;gap:3mm}
 .cmp-cell{position:relative}
 .cmp-cell img{width:170mm;height:70mm;object-fit:cover;display:block;background:#efede8}
+/* 사진 없는 컬러 자리 — 전에는 style="width:170mm" 로 박혀 휴대폰 규칙이 못 줄였다(theme.css 휴대폰 블록에서 100%) */
+.cmp-ph{width:170mm;height:70mm;background:#efede8}
 .cmp-cell .ab{position:absolute;left:0;top:0;background:#141517;color:#fff;font-family:var(--mono);font-size:9pt;font-weight:600;line-height:1;padding:2.4mm 3mm;letter-spacing:.12em}
 .cmp-legend{margin-top:3.5mm;display:flex;flex-direction:column;gap:1.6mm}
 .cmp-legend>div{display:grid;grid-template-columns:6mm 46mm auto;gap:0;font-size:10px;color:#5b5f66;align-items:baseline}
@@ -716,6 +718,7 @@ textarea.inline-input{min-height:64px;resize:vertical}
 .labsw.big{width:26px;height:26px;border-radius:5px}
 .labsw.clear{background:repeating-conic-gradient(#d8d4cc 0 25%,#fff 0 50%) 0 0/6px 6px}   /* 투명 — 색값 없음 */
 .labsw.none{background:transparent;box-shadow:none;border:1px dashed var(--ink-3);box-sizing:border-box}   /* 아직 색(LAB) 없음 */
+.labsw.spot{border-radius:50%}   /* 별색(여러 잉크를 섞어 만든 잉크) — 동그라미. 잰 색이 없으면 재료 비율로 나눈 원 */
 .lab-edit td{background:#faf9f6;border-top:1px dashed var(--line-2);padding:9px 10px}
 .lab-grid{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
 .lab-block{display:flex;align-items:center;gap:8px}
@@ -1589,6 +1592,48 @@ body:has(.cartbar.show){padding-bottom:84px}
 .im-actions{display:flex;align-items:center;gap:8px}
 .im-actions .grow{flex:1}
 @media screen and (max-width:760px){.ink-master{width:100vw;max-width:none}.im-body{padding:14px 12px 12px}}
+
+/* 별색 마스터 대화상자 — 이름 · 재료 비율 · 색 (web/js/spot-master.js). 틀 · 머리 · 단추 줄은 잉크 마스터와 같다 */
+.spot-master{width:min(760px,96vw)}
+.sm-list{flex:1 1 auto;min-height:140px;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:1px}
+.sm-card{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.sm-card:focus-within{border-color:var(--line-2);box-shadow:0 1px 6px rgba(17,17,17,.06)}
+.spot-master input{box-sizing:border-box;padding:5px 7px;border:1px solid var(--line-2);border-radius:7px;background:#fff;font-size:12px;color:var(--ink);min-width:0}
+.spot-master input:focus{outline:none;border-color:var(--ink)}
+.spot-master input.bad{border-color:var(--ng);background:#fff5f4}
+.sm-head{display:flex;align-items:center;gap:8px}
+.sm-dot{display:inline-flex}
+.sm-dot .labsw.big{width:24px;height:24px}
+.sm-head .sm-name{flex:0 1 300px;font-family:var(--mono);font-size:13px;font-weight:600}
+.sm-use{font-size:11px;color:var(--ink-3);white-space:nowrap}
+.sm-head .grow{flex:1}
+.sm-comps{display:flex;flex-direction:column;gap:6px;max-width:600px}
+.sm-comp{display:grid;grid-template-columns:24px minmax(0,1fr) 84px 52px 28px;align-items:center;gap:8px}
+.sm-cdot{display:inline-flex;justify-content:center}
+.sm-ink{font-family:var(--mono)}
+.sm-parts{text-align:right;font-variant-numeric:tabular-nums}
+.sm-pct{font-size:11.5px;color:var(--ink-2);text-align:right;font-variant-numeric:tabular-nums}
+.sm-x{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--ink-3);cursor:pointer}
+.sm-x:hover{background:var(--surface-2);color:var(--ng)}
+.sm-x .ico{width:14px;height:14px}
+.sm-bar{display:flex;height:8px;max-width:568px;margin-left:32px;border-radius:999px;overflow:hidden;background:var(--surface-2);box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
+.sm-seg{display:block;height:100%;min-width:2px}
+.sm-seg.clear{background:repeating-conic-gradient(#d8d4cc 0 25%,#fff 0 50%) 0 0/6px 6px}
+.sm-seg.none{background:#D4D4D8}
+.sm-seg+.sm-seg{box-shadow:inset 1px 0 0 rgba(255,255,255,.9)}
+.sm-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-left:32px}
+.sm-lab,.sm-note{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ink-3)}
+.sm-lab input{width:150px;font-family:var(--mono)}
+.sm-note{flex:1 1 180px}
+.sm-note input{flex:1}
+@media screen and (max-width:760px){
+  .spot-master{width:100vw;max-width:none}
+  .sm-comp{grid-template-columns:20px minmax(0,1fr) 64px 44px 28px;gap:6px}
+  .sm-bar,.sm-foot{margin-left:0;max-width:none}
+  .sm-head .sm-name{flex:1 1 auto}
+  .sm-lab input{width:120px}
+}
+@media print{.spot-master{display:none!important}}
 @media print{.ink-master{display:none!important}}
 
 /* ---------- 사람 구분: '나' 칩 · 이름 고르기 · 최근 활동 (who.js) ---------- */

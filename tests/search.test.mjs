@@ -361,3 +361,21 @@ test("일반 검색어로 대표 제안차종도 찾는다 — 추가 제안차�
   assert.deepEqual(matchVars(p, parseQuery("hx5")), ["v01"]);
   assert.deepEqual(matchVars(p, parseQuery("nq5")), ["v01"]);
 });
+
+test("치기 시작한 기호(# · @ · - · \" 만)는 아직 조건이 아니다 — 결과 0으로 깜빡이지 않게", () => {
+  for (const q of ["#", "@", "-", '"', '#"', '@"', '-#', '-"', "우드 #", "@ 우드"]) {
+    const Q = parseQuery(q);
+    assert.deepEqual(Q.terms, [], q);
+    assert.deepEqual(Q.notText, [], q);
+  }
+  assert.equal(parseQuery("우드 #").text, "우드");
+  assert.equal(parseQuery("#").text, "");
+});
+
+test("닫지 않은 따옴표는 끝까지 한 값 — @\"메탈 브라운 을 치는 중에도 두 낱말로 갈라지지 않는다", () => {
+  assert.deepEqual(parseQuery('@"메탈 브라운').terms, [{ key: "project", val: "메탈 브라운", neg: false }]);
+  assert.deepEqual(parseQuery('#"메탈 브라운"').terms, [{ key: "tag", val: "메탈 브라운", neg: false }]);
+  assert.equal(parseQuery('"메탈 브라운').text, "메탈 브라운");
+  assert.equal(tokenize('"우드" 엠보').length, 2, "닫은 따옴표 뒤는 따로");
+  assert.deepEqual(parseQuery('-"메탈 브라운"').notText, ["메탈 브라운"]);
+});

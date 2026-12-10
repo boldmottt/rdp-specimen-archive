@@ -12,8 +12,9 @@ import { openHistory } from "./history.js";
 import { batchCompare, deltaText } from "./mix-compare.js";
 import { devInfo, vehicleInfo } from "./report-rules.js";
 // 잉크 합(편집기와 같은 계산) · 복제할 때 배합 사본(결과·실측은 비움)
-import { copyMixTo, inkSum } from "./mix-rules.js";
+import { copyMixTo, fmtPct, inkSum } from "./mix-rules.js";
 import { ADDITIVE_KINDS, INK_PRIORITY, sortInks } from "./ink-rules.js";
+import { SPOT_GROUP, spotKey, spotRecipeText, spotShares } from "./spot-rules.js";
 import { loadMixCheck, loadWorklogs } from "./worklog-link.js";
 import { loadProposalHistory } from "./feedback.js";
 import { whoLines } from "./people-rules.js";
@@ -127,11 +128,54 @@ export const isAdditiveInk = (n) => ADDITIVE_KINDS.includes((inkInfo(n) || {}).k
 export const isClearInk = (n) => { const i = inkInfo(n); return !!(i && (i.clear || ADDITIVE_KINDS.includes(i.kind))); };
 
 /**
+ * 별색(여러 잉크를 미리 섞어 만든 잉크 — 컬러연구소 라이브러리 spots, 배합 탭 [별색 마스터]에서 고친다) 한 줄 · 없으면 null.
+ * 이름은 대소문자 · 앞뒤 공백을 무시한다. 등록된 잉크가 먼저다(별색 이름은 잉크 이름 · 별칭과 겹칠 수 없다)
+ */
+export function spotInfo(name) {
+  const spots = (App.inkCatalog && App.inkCatalog.spots) || [];
+  const k = spotKey(name);
+  return (k && !inkInfo(name) && spots.find((s) => spotKey(s.name) === k)) || null;
+}
+export const isSpotInk = (n) => !!spotInfo(n);
+/** 잉크 태그 묶음 열쇠 — 별색은 '별색' 한 묶음, 나머지는 업체(안 정했으면 "") */
+export const inkGroup = (n) => (isSpotInk(n) ? SPOT_GROUP : inkVendor(n));
+
+const CHECKER = "repeating-conic-gradient(#d8d4cc 0 25%,#fff 0 50%) 0 0/6px 6px";   // 투명 — .labsw.clear 와 같은 무늬
+/**
+ * 별색 색상칩(동그라미) — color(css 색)가 있으면 그 색(섞은 별색을 잰 색), 없으면 재료 몫대로 나눈 원
+ * (투명 재료 = 체크무늬 · 색을 모르는 재료 = 회색). components 의 잉크는 약칭 · 별칭이어도 된다. cls: 'big' 등
+ */
+export function spotDotHtml(color, components, cls = "") {
+  const c = cls ? ` ${cls}` : "";
+  if (color) return `<i class="labsw spot${c}" style="background:${esc(color)}"></i>`;
+  let at = 0;
+  const segs = spotShares({ components }).map((x) => {
+    const i = inkInfo(x.ink);
+    const col = i && i.swatches.sci ? i.swatches.sci.hex : isClearInk(x.ink) ? "transparent" : "#A1A1AA";
+    const seg = `${col} ${at.toFixed(2)}% ${(at + x.pct).toFixed(2)}%`;
+    at += x.pct;
+    return seg;
+  });
+  return segs.length ? `<i class="labsw spot${c}" style="background:conic-gradient(${esc(segs.join(","))}),${CHECKER}"></i>`
+    : `<i class="labsw spot none${c}"></i>`;
+}
+
+/**
  * 잉크 이름 + 마스터 색(SCI 은폐 도막). 투명(투명 잉크 · 신나 · 경화제)은 체크무늬 — 색값이 없다.
  * opt.missing: 색을 모르는 잉크(측정 없음 · 미등록)에 빈 동그라미를 그린다 — 잉크 태그 · 잉크 마스터에서만
  */
 export function inkLabel(name, opt = {}) {
   const info = inkInfo(name);
+  const spot = !info && spotInfo(name);
+  if (spot) {
+    const sw = spot.swatches && spot.swatches.sci;
+    const n1 = (x) => Number(x).toFixed(1);
+    const title = [`${spot.name} · 별색(여러 잉크를 섞어 만든 잉크)`,
+      `재료 ${spotRecipeText(spot, inkShort)} (${spotShares(spot).map((x) => `${fmtPct(x.pct)}%`).join(" : ")})`,
+      sw ? `SCI L ${n1(sw.lab[0])} · a ${n1(sw.lab[1])} · b ${n1(sw.lab[2])} (섞은 별색을 잰 색, 화면은 근사${sw.in_gamut ? "" : " · 화면 색역 밖"})` : "잰 색 없음 — 칩은 재료 비율",
+      "예상색은 재료로 나눠 계산 · 회사 DB에 별색 칸 없음"].join(" · ");
+    return `<span class="ink-identity spot-identity" title="${esc(title)}">${spotDotHtml(sw ? sw.hex : "", spot.components)}${esc(spot.name)}${name !== spot.name ? `<small> (${esc(name)})</small>` : ""}</span>`;
+  }
   const label = info ? info.short_name : name;
   const sw = info && info.swatches.sci;
   const clear = isClearInk(name);
@@ -168,7 +212,7 @@ async function openRecipePreview(mix) {
     const grams = (key) => source[`${key}G`] != null ? source[`${key}G`] : source[`${key}Pct`] != null ? total * source[`${key}Pct`] / 100 : (key === "matting" ? 0 : "");
     content.innerHTML = `<p class="recipe-help">${esc(source.layer || "")} ${esc(source.batch || "")} · 이 배합 한 도를 선택한 바탕 위에 찍는 예상입니다. 2도 배합도 겹침색이 아니라 단독 전사색입니다. 실측 LAB는 변경하지 않습니다.</p>
         <div class="recipe-ingredients">${Object.entries(source.inks || {}).map(([n, g]) => `<span>${inkLabel(n)} <b>${esc(g)}g</b></span>`).join("")}</div>
-        <p class="recipe-help">잉크 옆 색상칩은 SCI 은폐 도막 측정색의 화면 근사입니다. 배합색이 아닙니다.</p>
+        <p class="recipe-help">잉크 옆 색상칩은 SCI 은폐 도막 측정색의 화면 근사입니다. 배합색이 아닙니다.${Object.keys(source.inks || {}).some(isSpotInk) ? " 동그라미 칩은 별색입니다 — 예상색은 별색 마스터의 재료 비율대로 나눠 계산해요." : ""}</p>
         <form class="recipe-form">
           <label>측정 모드<select name="mode"><option value="sci">SCI</option><option value="sce">SCE</option></select></label>
           <label>바탕<select name="substrate" required><option value="">바탕 선택</option>${catalog.substrates.map((x) => `<option value="${esc(x.ref)}">${esc(x.ref)} (${x.modes.map((m) => m.toUpperCase()).join("/")})</option>`).join("")}</select></label>
@@ -217,31 +261,33 @@ export function bindRecipePreviews(root, mixes) {
 
 /* 잉크 이름은 정식 코드(800MT)로 통일한다. 표시 순서는 rdp.db 7색 칼럼 순서 → 이름순이 기본이고,
    배합 탭 [순서 바꾸기]로 정한 순서(App.prop.inkOrder — 서버 화면 상태에도 저장)가 있으면 그것을 따른다.
-   잉크 마스터에 업체가 있으면 같은 업체끼리 붙인다(업체를 안 정한 잉크는 맨 끝).
+   잉크 마스터에 업체가 있으면 같은 업체끼리 붙인다(업체를 안 정한 잉크는 맨 끝). 별색은 '별색' 한 묶음으로.
    잉크 태그 · 배합표 열 · 상세 배합표 · 배치 비교 · 비교 화면이 모두 이 함수를 쓴다(규칙은 ink-rules.js). */
-export const inkCanon = (n) => inkInfo(n)?.name || n;   // 옛 약칭(MT)이 섞여 있어도 정식명으로 줄 세운다
+export const inkCanon = (n) => inkInfo(n)?.name || spotInfo(n)?.name || n;   // 옛 약칭(MT)이 섞여 있어도 정식명으로 줄 세운다
 
 export function inkOrder(list) {
-  return sortInks(list, { canon: inkCanon, custom: App.prop.inkOrder, group: inkVendor });
+  return sortInks(list, { canon: inkCanon, custom: App.prop.inkOrder, group: inkGroup });
 }
 
 // rdp.db 7색은 쓴 적이 없어도 늘 태그로 보인다
 const DEFAULT_INKS = INK_PRIORITY;
 
-/** 잉크 태그 후보 — 신나 · 경화제(마스터 종류)는 빼고(양은 신나 · 경화 칸에), keep 에 든 것(이 컬러의 열)은 남긴다 */
+/** 잉크 태그 후보 — 신나 · 경화제(마스터 종류)는 빼고(양은 신나 · 경화 칸에), keep 에 든 것(이 컬러의 열)은 남긴다.
+ *  별색 마스터의 별색도 들어간다(잉크처럼 한 칸으로 적는다) */
 export function inkPool(keep = []) {
   const set = new Set(DEFAULT_INKS.concat(App.prop.inkTags || []));
   App.patterns.forEach((p) => (p.variations || []).forEach((v) => (v.mixes || []).forEach((m) => {
     Object.keys(m.inks || {}).forEach((k) => set.add(k));
   })));
   ((App.inkCatalog && App.inkCatalog.inks) || []).forEach((i) => set.add(i.name));
+  ((App.inkCatalog && App.inkCatalog.spots) || []).forEach((s) => set.add(s.name));   // 별색 마스터에 등록한 별색
   const stay = new Set((keep || []).map(inkCanon));
   return inkOrder(Array.from(new Set(Array.from(set).map(inkCanon))).filter((n) => stay.has(n) || !isAdditiveInk(n)));
 }
 
 export function addInkTag(tag) {
   const raw = String(tag || "").trim();
-  const t = inkInfo(raw)?.name || raw.toUpperCase();
+  const t = inkInfo(raw)?.name || spotInfo(raw)?.name || raw.toUpperCase();
   if (!t) return "";
   App.prop.inkTags = App.prop.inkTags || [];
   if (!App.prop.inkTags.includes(t)) { App.prop.inkTags.push(t); saveLS(); }
@@ -334,7 +380,11 @@ export function renderDetail(pid, vid, override) {
   document.body.classList.remove("prop-mode");
   const isNew = !!override;
   const p = override || byId(pid);
-  if (!p) { location.hash = ""; return; }
+  if (!p) {
+    // 이름이 바뀌었거나 지운 시편의 링크 — 말없이 목차로 가면 왜 왔는지 모른다
+    if (pid) toast(`'${pid}' 시편을 찾을 수 없어요 — 이름이 바뀌었거나 지워졌을 수 있어요`, 5000);
+    location.hash = ""; return;
+  }
   const v = varOf(p, vid) || p.variations[0];
   p._sel = v.id;
   const vars = p.variations || [];

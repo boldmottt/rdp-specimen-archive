@@ -199,7 +199,8 @@ async function commitUpload(res) {
   v.images[C.slot - 1] = res.file;
   v.images = v.images.filter(Boolean);
   if (cb) cb(); else renderDrawer();
-  toast(res.lowRes ? "저장됨 · 해상도가 낮습니다 (" + res.sourceWidth + "px)" : "이미지 저장됨");
+  // 시편 문서는 아직 저장 전이다 — [저장]을 눌러야 들어간다(빼기 쪽 안내 "저장을 눌러 반영"과 같은 말로)
+  toast((res.lowRes ? `사진을 넣었어요 · 해상도가 낮습니다 (${res.sourceWidth}px)` : "사진을 넣었어요") + " — 저장을 눌러 반영", 4000);
 }
 
 /**

@@ -1,7 +1,7 @@
 /* CSV 일괄 등록 규칙 테스트 — 실행: node --test tests/csv-import.test.mjs */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseCsv, buildImport, normDate, normMonth, parsePlates, TEMPLATE_HEAD, TEMPLATE_ROW } from "../web/js/csv-import.js";
+import { parseCsv, buildImport, normDate, normMonth, parsePlates, sniffDelim, TEMPLATE_HEAD, TEMPLATE_ROW } from "../web/js/csv-import.js";
 import { CSV_HEAD, csvRows, csvText } from "../web/js/bulk-rules.js";
 import { workOf } from "../web/js/work.js";
 
@@ -162,4 +162,43 @@ test("양식 파일 — 머리줄과 예시 줄이 맞고, 그대로 올리면 �
   assert.deepEqual([r.errors, r.warnings, r.unknown], [[], [], []]);
   const d = r.plans[0].doc;
   assert.deepEqual([d.project, d.pattern.developer, d.pattern.devDate, d.label.item], ["PJ01", "홍길동", "2026-10", "도어 가니시"]);
+});
+
+test("날짜 연도는 1900~2100 — 날짜 입력기에 '99999'를 치면 들어오는 '0999-09-09' 같은 오타를 막는다", () => {
+  assert.equal(normDate("0999-09-09"), null);
+  assert.equal(normDate("1899-12-31"), null);
+  assert.equal(normDate("2101-01-01"), null);
+  assert.equal(normDate("1900-01-01"), "1900-01-01");
+  assert.equal(normDate("2100-12-31"), "2100-12-31");
+  assert.equal(normDate("2026.10.31"), "2026-10-31");
+  assert.equal(normMonth("0999-09"), null);
+  assert.equal(normMonth("0999-09-09"), null);
+  assert.equal(normMonth("2026-10"), "2026-10");
+  const r = buildImport(parseCsv("대표 제안차종,패턴코드,컬러코드,작업일\nP,W01,K-1,0999-09-09"), [], opt);
+  assert.equal(r.plans.length, 0);
+  assert.match(r.errors[0].msg, /작업일 형식이 틀립니다: 0999-09-09/);
+});
+
+test("구분자 자동 판별 — 세미콜론(유럽식 엑셀) · 탭(유니코드 텍스트 · 시트 복사) · 쉼표", () => {
+  assert.equal(sniffDelim("a;b;c\n1;2;3"), ";");
+  assert.equal(sniffDelim("a\tb\tc\n1\t2\t3"), "\t");
+  assert.equal(sniffDelim("a,b,c"), ",");
+  assert.equal(sniffDelim('"a;b;c",d\n1;2;3'), ",", "따옴표 안의 세미콜론은 세지 않는다");
+  assert.equal(sniffDelim("한 칸"), ",");
+  assert.deepEqual(parseCsv("대표 제안차종;패턴코드;컬러코드\r\nP;W01;\"K;1\""), [["대표 제안차종", "패턴코드", "컬러코드"], ["P", "W01", "K;1"]]);
+  assert.deepEqual(parseCsv("대표 제안차종\t패턴코드\t컬러코드\nP\tW01\tK, 1"), [["대표 제안차종", "패턴코드", "컬러코드"], ["P", "W01", "K, 1"]]);
+  const r = buildImport(parseCsv("대표 제안차종;패턴코드;컬러코드;컬러명\nP;W01;K-1;브라운"), [], opt);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.plans[0].doc.variations[0].colorName, "브라운");
+});
+
+test("한 줄 칸의 셀 줄바꿈(Alt+Enter) — 목록 칸은 쉼표, 나머지는 공백, 메모만 줄바꿈 그대로", () => {
+  const rows = parseCsv('대표 제안차종,패턴코드,한글명,태그,컬러코드,메모,동판\nP,W01,"줄\r\n바꿈","우드\n엠보",K-1,"첫 줄\n둘째 줄","26_001\n26_002"');
+  const r = buildImport(rows, [], opt);
+  assert.deepEqual(r.errors, []);
+  const d = r.plans[0].doc;
+  assert.equal(d.pattern.nameKo, "줄 바꿈");
+  assert.deepEqual(d.pattern.tags, ["우드", "엠보"]);
+  assert.equal(d.variations[0].note, "첫 줄\n둘째 줄");
+  assert.deepEqual(d.work.plate, ["26_001", "26_002"]);
 });

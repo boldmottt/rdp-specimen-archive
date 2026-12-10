@@ -10,7 +10,7 @@
  * 바꾸는 규칙은 ink-rules.js 의 applyMasterRows(테스트 있음).
  */
 import { $, $$, App, apiGet, apiPut, confirmDialog, esc, firstSaver, toast } from "./core.js";
-import { inkInfo, inkLabel, inkPool, labToCss, loadInkCatalog } from "./detail.js";
+import { inkInfo, inkLabel, inkPool, isSpotInk, labToCss, loadInkCatalog, spotInfo } from "./detail.js";
 import { ADDITIVE_KINDS, MASTER_KINDS, applyMasterRows, masterKind, parseLabTriple, sortAdditives } from "./ink-rules.js";
 
 // 잉크 자체를 잰 값 — 투명 종류로 바꾸면 서버가 지운다(바탕 카드값은 기본값이라 세지 않는다)
@@ -54,7 +54,8 @@ export async function openInkMaster({ onlyMissing = false, onSaved } = {}) {
   const at = new Map(libInks.map((x, i) => [x.name, i]));
   // 잉크 태그와 같은 순서(업체별) → 그 뒤에 신나 · 경화제(업체 → 신나 · 경화제 → 이름, 태그 줄의 투명 표시와 같은 순서)
   const adds = sortAdditives(libInks.filter((x) => ADDITIVE_KINDS.includes(x.kind))).map((x) => x.name);
-  const rows = [...inkPool(), ...adds].map((name) => {
+  // 별색(여러 잉크를 섞어 만든 잉크)은 별색 마스터에서 — 여기 줄에는 넣지 않는다
+  const rows = [...inkPool().filter((n) => !isSpotInk(n)), ...adds].map((name) => {
     const idx = at.has(name) ? at.get(name) : -1;
     const ink = idx >= 0 ? libInks[idx] : null;
     const info = inkInfo(name);
@@ -169,6 +170,7 @@ export async function openInkMaster({ onlyMissing = false, onSaved } = {}) {
         if (!name) errs.push("새 항목의 이름을 적어 주세요");
         else if (/[,;+\t\r\n]/.test(name)) errs.push(`${name}: 이름에 쉼표 · 세미콜론 · + 는 쓸 수 없어요`);
         else if (lookup[k] || seen.has(k)) errs.push(`${name}: 이미 있는 이름(또는 별칭)이에요`);
+        else if (spotInfo(name)) errs.push(`${name}: 별색 마스터에 있는 별색 이름이에요`);
         seen.add(k);
       }
       return { name, idx: r.idx, vendor: r.vendor, kind: r.kind, lab: pv.value || null, isNew: r.isNew };

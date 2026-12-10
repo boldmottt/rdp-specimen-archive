@@ -16,7 +16,7 @@ import { renderCart } from "./proposal.js";
 import {
   COLUMNS, COL, GROUPS, GROUP, hiddenColumns, tableRows, sortRows, applyCell, groupRows, kanbanColumns, isShared, suggestValues,
 } from "./table-rules.js";
-import { normDate } from "./csv-import.js";
+import { YEAR_MAX, YEAR_MIN, normDate } from "./csv-import.js";
 import { saveMany } from "./save-many.js";
 import { rateHTML } from "./rating.js";
 import { ART, statusChipHTML } from "./icons.js";
@@ -232,6 +232,11 @@ function editCell(td, root, move) {
     const val = inp.value;
     inp.remove();
     td.classList.remove("editing");
+    // 날짜 칸 — 입력기에 '99999'를 치면 '0999-09-09'가 들어온다. 못 읽거나 연도가 이상하면 저장하지 않고 알린다
+    if (save && c.type === "date" && val.trim() && val.trim() !== initial.trim() && !normDate(val)) {
+      toast(`날짜를 확인해 주세요 — ${val} (${YEAR_MIN}~${YEAR_MAX}년 날짜만 넣을 수 있어요)`, 4000);
+      save = false;
+    }
     // 사람이 바꾼 경우에만 저장 — 보여 준 값 그대로면 Tab·Enter 로 지나가도 아무것도 바꾸지 않는다
     if (save && val.trim() !== initial.trim()) {
       td.textContent = val;

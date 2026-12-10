@@ -203,13 +203,22 @@ def library(cal_thick=1.0):
                                               "black": {m: _lab_mode(BLACK_CARD, m) for m in ("sci", "sce")}}}}
 
 
+# 데모 별색 — 여러 잉크를 미리 섞어 만든 잉크(지어낸 이름 · 비율). (이름, 재료 비율, 섞은 별색을 잰 SCI — 지어낸 값)
+DEMO_SPOTS = [("DEMO-S1(8:2)", {"CL": 80, "YE": 20}, None), ("DEMO-S2(동량)", {"WH": 50, "RD": 50}, [62.4, 41.8, 8.6])]
+
+
 def demo_library():
-    """데모 모드 라이브러리 — 합성 라이브러리 + 지어낸 업체 이름 · 업체별 신나 · 경화제 (잉크 마스터 화면을 보여 주려고)."""
+    """데모 모드 라이브러리 — 합성 라이브러리 + 지어낸 업체 이름 · 업체별 신나 · 경화제 (잉크 마스터 화면을 보여 주려고)
+    + 지어낸 별색 둘 (별색 마스터 화면을 보여 주려고)."""
     doc = library()
     for ink in doc["inks"]:
         if ink["name"] in DEMO_VENDORS:
             ink["vendor"] = DEMO_VENDORS[ink["name"]]
     doc["inks"] += [dict(x) for x in DEMO_ADDITIVES]
+    doc["spots"] = [dict({"name": name, "components": [{"ink": i, "parts": p} for i, p in parts.items()],
+                          "note": "합성 — 지어낸 별색" + (" · 지어낸 측정색" if sci else "")},
+                         **({"color": {"sci": list(sci)}} if sci else {}))
+                    for name, parts, sci in DEMO_SPOTS]
     return doc
 
 

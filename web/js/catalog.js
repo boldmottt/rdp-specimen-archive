@@ -26,6 +26,10 @@ import { folderByTitle, folderDeleteNote } from "./people-rules.js";
 const nat = (a, b) => String(a == null ? "" : a).localeCompare(String(b == null ? "" : b), "ko", { numeric: true });
 
 /* ---------------- catalog ---------------- */
+/** 검색에 추가:나 · 고친사람:나 가 있는데 이름을 안 정했다 — 그 '나'는 아무도 아니라 늘 0개다 */
+const meless = () => !(App.me && App.me.name)
+  && parseQuery(App.q).terms.some((t) => (t.key === "by" || t.key === "editor") && (t.val === "나" || t.val === "me"));
+
 /* 검색 결과: 지금 조건에 남은 시편 목록. 동시에 HITS 에 "패턴별로 남은 컬러 id" 를 채운다.
    HITS 가 담기(#selall)·빼기(#selnone)·CSV 의 범위다 — 예전에는 color: 로 컬러 하나만 걸러도
    그 패턴의 모든 컬러가 담겼다(버그). 이제 걸린 컬러만 들어간다. */
@@ -475,7 +479,8 @@ export function renderCatalog() {
       : `<div class="panel empty-wrap"><div class="empty">
           <span class="ic" aria-hidden="true">${ICON.search}</span>
           <div><h3>조건에 맞는 시편이 없어요</h3>
-          <p>${(App.q || "").trim() || App.project !== "all" ? `걸린 조건을 하나씩 빼 보거나 모두 지워 보세요.` : "아직 등록한 시편이 없어요. 새 시편을 등록해 보세요."}</p></div>
+          <p>${meless() ? "'나'로 찾으려면 먼저 이름을 정해 주세요 — 위쪽 [이름 정하기]"
+            : (App.q || "").trim() || App.project !== "all" ? `걸린 조건을 하나씩 빼 보거나 모두 지워 보세요.` : "아직 등록한 시편이 없어요. 새 시편을 등록해 보세요."}</p></div>
           <div class="acts">${(App.q || "").trim() || App.project !== "all" ? `<button class="btn-line" type="button" id="empty-clear">조건 모두 지우기</button>` : ""}
           <button class="btn-dark" type="button" id="empty-new">새 시편</button></div>
         </div></div>`}

@@ -2,7 +2,7 @@
 import { App, adoptServerCopy, apiPut, byId, clone, colorNameFor, conflictText, esc, markSaved, revOf, toast, varOf } from "./core.js";
 import { valueCounts } from "./facets.js";
 import { statusChoices } from "./table-rules.js";
-import { normMonth } from "./csv-import.js";
+import { YEAR_MAX, YEAR_MIN, normDate, normMonth } from "./csv-import.js";
 import { cleanVarWork } from "./work.js";
 import { splitList } from "./doc-rules.js";
 import { renderDetail } from "./detail.js";
@@ -122,10 +122,11 @@ export function startInline(el, pid, vid) {
     if ((cur == null ? "" : String(cur)) === val) return;
     // 값 맞추기 — 새 시편 화면과 저장된 시편이 같은 규칙(날짜 · 개발 시점 · 쉼표 목록 · 빈 컬러 라벨)
     let out = val;
+    // 날짜 — 입력기에 '99999'를 치면 '0999-09-09'가 들어온다. 표 · CSV 와 같은 규칙(normDate)으로 연도까지 본다
     if (isDate && val) {
-      const m2 = /^(\d{4})[.\-/]?(\d{2})[.\-/]?(\d{2})$/.exec(val.replace(/\s/g, ""));
-      if (!m2) { toast("날짜는 2026-10-22 형식으로 입력하세요"); return; }
-      out = `${m2[1]}-${m2[2]}-${m2[3]}`;
+      const nd = normDate(val);
+      if (!nd) { toast(`날짜는 2026-10-22 형식으로 입력하세요 (${YEAR_MIN}~${YEAR_MAX}년)`); return; }
+      out = nd;
     }
     // 개발 시점(코드 규칙에 안 맞는 패턴만) — 2025-02 · 2025.2 · 202502 를 받는다(CSV 가져오기와 같은 규칙)
     if (/(^|\.)devDate$/.test(rel) && val) {

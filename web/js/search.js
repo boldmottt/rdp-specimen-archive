@@ -50,7 +50,8 @@ export const VAR_KEYS = new Set(["plate", "color", "status", "place", "layers", 
    접두는 영문 키(client:)와 한글 별칭(고객: · 추가:) — 그래야 추가:"홍 길동" 처럼 한글 접두 뒤 따옴표 값도 한 토큰이 된다.
    별칭은 긴 것부터 맞춘다(추가한사람: 이 추가: 보다 먼저). */
 const ALIAS_RE = Object.keys(ALIAS).sort((a, b) => b.length - a.length).join("|");
-const TOK_RE = new RegExp(`(-?)([#@]?)([A-Za-z_]+:|(?:${ALIAS_RE}):)?("[^"]*"|\\S+)`, "g");
+// 따옴표를 아직 안 닫았으면(@"메탈 브라운 … 치는 중) 끝까지를 한 값으로 — 전에는 "메탈 · 브라운 두 낱말로 갈라져 결과가 0이 됐다
+const TOK_RE = new RegExp(`(-?)([#@]?)([A-Za-z_]+:|(?:${ALIAS_RE}):)?("[^"]*"?|\\S+)`, "g");
 export function tokenize(raw) {
   const s = String(raw == null ? "" : raw);
   const out = [];
@@ -60,6 +61,7 @@ export function tokenize(raw) {
     if (!m[0]) break;                       // 0길이 매치 방어
     let body = m[4];
     if (body.length > 1 && body[0] === '"' && body[body.length - 1] === '"') body = body.slice(1, -1);
+    else if (body[0] === '"') body = body.slice(1);          // 닫지 않은 따옴표
     const prefix = m[3] ? m[3].slice(0, -1).toLowerCase() : "";   // client: 같은 접두
     out.push({ neg: m[1] === "-", sigil: m[2] || "", prefix, text: body, raw: m[0] });
   }
@@ -75,6 +77,9 @@ export function tokenize(raw) {
 export function parseQuery(raw, opts) {
   const terms = [], notText = [], words = [];
   tokenize(raw).forEach((t) => {
+    // 태그 · 차종 · 제외를 치기 시작한 순간(# · @ · - · " 만 친 상태)은 아직 조건이 아니다 —
+    //   전에는 '#' 를 글자로 찾아 결과가 0이 되며 목록이 깜빡였다
+    if (/^-?[#@]?"?$/.test(t.raw)) return;
     let key = "", val = t.text, prefix = t.prefix;
     const KNOWN = ["tag", "project", "plate", "color", "status", "client", "place", "code", "layers", "has", "date", "updated", "rating", "flag", "devyear", "developer", "coat", "by", "editor"];
     // 한글 별칭 접두 — # · @ 가 붙었으면 예전처럼 접두까지 값(#질감:우드 = 태그 그룹 · @차종:x = 프로젝트 이름)
