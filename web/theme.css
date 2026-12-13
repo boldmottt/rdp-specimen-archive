@@ -523,3 +523,11 @@ table.mix tr:hover td{background:var(--surface-hover)}
 @media screen and (max-width:760px){
   .fp-top{flex-wrap:wrap}
 }
+
+/* 읽지 못한 시편 파일 안내 (catalog.js loadErrorsHTML) */
+.load-errs{margin-top:14px;border:1px solid #f0c36d;background:#fff8e6;border-radius:var(--r-lg,10px);padding:10px 14px;font-size:13px;color:#5c4400}
+.load-errs summary{cursor:pointer}
+.load-errs ul{margin:8px 0 6px;padding-left:18px}
+.load-errs li{margin:2px 0;word-break:break-all}
+.load-errs code{font-size:12px}
+.load-errs p{margin:6px 0 0;font-size:12px;color:#6b5a2a}

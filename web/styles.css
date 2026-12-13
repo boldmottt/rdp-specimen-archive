@@ -621,6 +621,7 @@ a:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible,
 /* 인라인 편집 */
 [data-f]{cursor:text;border-bottom:1px dotted transparent;transition:border-color .15s,background .15s;border-radius:2px}
 [data-f]:hover{border-bottom-color:rgba(20,21,23,.55);background:rgba(20,21,23,.03)}
+[data-f]:focus-visible{outline:2px solid var(--accent,#b85c00);outline-offset:2px;background:rgba(20,21,23,.03)}
 [data-f] .is-empty,.is-empty{color:#b9b6ae}
 .d-note[data-f]{min-height:1.6em;border-bottom:1px solid var(--line)}
 .d-note[data-f]:hover{border-color:var(--line-2)}

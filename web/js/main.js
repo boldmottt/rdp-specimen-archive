@@ -220,6 +220,18 @@ async function boot() {
       if (typing && ae.classList.contains("inline-input")) { e.preventDefault(); ae.blur(); }
       return;
     }
+    // 편집 서랍이 열려 있으면 Tab 이 서랍 안에서만 돈다 — 전에는 Shift+Tab 한 번에 가려진 뒤 화면으로 초점이 빠져
+    //   보이지 않는 버튼(별점·깃발)을 Enter 로 누를 수 있었다. 확인창 · 자르기 창이 떠 있으면 그쪽이 맡는다
+    if (e.key === "Tab" && $("#drawer").classList.contains("on") && !document.querySelector("dialog[open]") && !$("#crop-modal").classList.contains("on")) {
+      const items = $$("#drawer button, #drawer input, #drawer select, #drawer textarea, #drawer a[href], #drawer [tabindex]:not([tabindex='-1'])")
+        .filter((x) => !x.disabled && x.offsetParent !== null);
+      if (items.length) {
+        const first = items[0], last = items[items.length - 1];
+        const inside = $("#drawer").contains(ae);
+        if (!inside || (e.shiftKey && ae === first)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+        else if (!e.shiftKey && ae === last) { e.preventDefault(); first.focus(); }
+      }
+    }
     if (e.key === "Escape") {
       // Esc는 '지금 하던 것 취소'다 — 인라인 편집·대화상자가 이미 처리했거나 입력 중이면 목차로 나가지 않는다
       if (e.defaultPrevented) return;
@@ -264,7 +276,7 @@ async function boot() {
     App.loadErrors = data.errors || [];
     if (data.errors && data.errors.length) {
       console.warn("load errors", data.errors);
-      toast("동기화 충돌/깨진 파일 " + data.errors.length + "건 — 콘솔 확인");
+      toast("읽지 못한 시편 파일 " + data.errors.length + "건 — 목차 위 안내를 확인하세요", 5000);
     }
   } catch (e) {
     $("#view").innerHTML = `<div class="wrap"><div class="empty-state">${ART.offline}<h2>서버에 연결할 수 없습니다</h2>

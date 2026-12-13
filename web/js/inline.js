@@ -39,12 +39,13 @@ export function inlineSettled(pid) {
   return saveChain.get(pid) || Promise.resolve();
 }
 
+// 저장이 실패하면 false — 부른 쪽이 방금 친 값을 되살릴 수 있게(전에는 실패해도 화면을 다시 그려 친 글이 사라졌다)
 async function doInlineSave(pid, mutate) {
   const p = byId(pid);
-  if (!p) return;
+  if (!p) return false;
   const draft = clone(p);
   delete draft._file; delete draft._mtime;
-  if (mutate(draft) === false) return;
+  if (mutate(draft) === false) return true;   // 바꿀 것이 없음 — 실패가 아니다
   const payload = {};
   Object.keys(draft).forEach((k) => { if (!k.startsWith("_")) payload[k] = draft[k]; });
   try {
@@ -54,12 +55,14 @@ async function doInlineSave(pid, mutate) {
     const i = App.patterns.findIndex((x) => x.id === pid);
     if (i >= 0) App.patterns[i] = saved;
     toast("저장됨");
+    return true;
   } catch (e) {
     if (e.status === 409) {
       adoptServerCopy(e);
       toast(conflictText(e) + " — 최신 내용으로 바꿨어요, 다시 해 주세요", 3500);
     }
-    else toast("저장 실패: " + e.message);
+    else toast("저장 실패: " + e.message, 5000);
+    return false;
   }
 }
 
@@ -165,7 +168,7 @@ export function startInline(el, pid, vid) {
       renderDetail("__new__", null, App.newDraft);
       return;
     }
-    await inlineSave(pid, (d) => {
+    const ok = await inlineSave(pid, (d) => {
       const tgt = isVar ? (d.variations || []).find((x) => x.id === v.id) : d;
       if (!tgt) return false;
       apply(tgt);
@@ -179,6 +182,16 @@ export function startInline(el, pid, vid) {
       return true;
     });
     renderDetail(pid, v.id);
+    // 저장 실패(서버 꺼짐 · 드라이브 끊김 · 먼저 저장됨) — 그 칸을 다시 열고 친 글을 그대로 넣어 둔다.
+    //   다시 Enter 로 재시도하거나 복사해 둘 수 있다(전에는 메모 몇 줄이 말없이 사라졌다)
+    if (ok === false) {
+      const again = document.querySelector(`#view [data-f="${path}"]`);
+      if (again) {
+        startInline(again, pid, v.id);
+        const inp2 = again.querySelector(".inline-input");
+        if (inp2) { inp2.value = inp.value; toast("저장하지 못했어요 — 친 내용은 칸에 남겨 뒀어요 — 칸 밖을 누르면 다시 저장, Esc 는 버리기", 6000); }
+      }
+    }
   };
   inp.onblur = commit;
   inp.onkeydown = async (e) => {

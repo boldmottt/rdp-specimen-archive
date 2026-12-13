@@ -740,7 +740,13 @@ export function renderCart() {
       <div class="cart-thumbs">${items.slice(0, 4).map(({ p, v }) => (v.images && v.images.length ? html`<img src="${imgUrl(p.id, v.images[0])}" alt="">` : ""))}</div>
       <button class="btn-ghost2" id="clearcart">비우기</button>
       <button class="btn-light" id="mkprop">제안서 만들기</button></div>`);
-  $("#clearcart").onclick = () => { App.cart = []; resetPropIdentity(); saveLS(); renderCart(); rerender(); };
+  // 한 번 누르면 담은 컬러 · 문서번호 · Rev 가 다 사라지고 되돌릴 방법이 없었다(바로 옆이 [제안서 만들기]) → 한 번 묻는다
+  $("#clearcart").onclick = async () => {
+    const n = App.cart.length;
+    const rev = App.prop && App.prop.docNo && Number(App.prop.rev) > 0 ? `\n불러온 개정본(${App.prop.docNo} Rev.${App.prop.rev || 0})의 문서번호도 함께 비워집니다.` : "";
+    if (!(await confirmDialog({ title: "담은 컬러를 비울까요?", body: `제안서에 담은 컬러 ${n}개가 모두 빠집니다.${rev}`, ok: "비우기", danger: true }))) return;
+    App.cart = []; resetPropIdentity(); saveLS(); renderCart(); rerender();
+  };
   $("#mkprop").onclick = () => (location.hash = "#/proposal");
 }
 

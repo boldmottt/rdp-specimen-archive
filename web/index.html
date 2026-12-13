@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RDP 시편 아카이브</title>
-<link rel="stylesheet" href="styles.css?v=91">
-<link rel="stylesheet" href="theme.css?v=14">
+<link rel="stylesheet" href="styles.css?v=92">
+<link rel="stylesheet" href="theme.css?v=15">
 <link rel="stylesheet" href="showroom.css?v=9">
 </head>
 <body>
@@ -102,7 +102,7 @@
 </div>
 
 <div class="plate-pop" id="plate-pop"></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <!-- 주소에 ?v= 를 붙이지 말 것: 다른 모듈이 ./main.js를 import해서 주소가 다르면 두 번 실행된다 (정적 파일은 no-store) -->
 <script type="module" src="js/main.js"></script>
