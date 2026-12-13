@@ -645,11 +645,14 @@ export function renderCatalog() {
       const willOpen = moreMenu.hidden;
       moreMenu.hidden = !willOpen;
       moreBtn.setAttribute("aria-expanded", String(willOpen));
-      // 좁은 화면에서 [⋯]가 줄 맨 앞으로 내려가면 오른쪽에 맞춘 메뉴가 화면 왼쪽 밖으로 나갔다 — 그만큼 오른쪽으로 민다
+      // [⋯]가 줄 맨 앞으로 내려가면 오른쪽에 맞춘 메뉴가 왼쪽 필터 패널 뒤로 들어갔다 — 패널 오른쪽 끝보다 안쪽이면 그만큼 오른쪽으로 민다
       if (willOpen) {
         moreMenu.style.right = "";
         const left = moreMenu.getBoundingClientRect().left;
-        if (left < 8) moreMenu.style.right = `${Math.round(left - 8)}px`;
+        const facets = document.querySelector(".facets");
+        const minLeft = facets && getComputedStyle(facets).display !== "none"
+          ? Math.max(8, facets.getBoundingClientRect().right + 8) : 8;
+        if (left < minLeft) moreMenu.style.right = `${Math.round(left - minLeft)}px`;
       }
     };
     // 바깥을 누르거나 Esc 면 닫힌다(한 번만 등록)
