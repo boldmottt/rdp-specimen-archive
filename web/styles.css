@@ -70,7 +70,7 @@ body.prop-mode .appnav{display:none}
 }
 
 /* 툴바 = A(프로젝트 칩) + B(결과 줄). 정렬은 '보기 방식'이라 결과 수 옆에 둔다. */
-.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:22px 0 14px}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:22px 0 14px;position:relative;z-index:55}
 .projrow{display:flex;gap:7px;flex-wrap:wrap;min-width:0}
 .resbar{display:flex;align-items:center;gap:8px;margin-left:auto;min-width:0}
 .res-n{font-size:12px;color:var(--ink-3);white-space:nowrap;line-height:1;align-self:center}
