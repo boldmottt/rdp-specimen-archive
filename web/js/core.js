@@ -521,8 +521,14 @@ export function paintDots(root) {
   });
 }
 
+/** 읽을 시간 — 짧은 '저장됨'은 1.8초 그대로, 긴 안내·실패 이유는 글자 수만큼 더(한 글자 60ms, 최대 9초).
+ *  전에는 '복제됨 — 패턴 코드를 새로 넣고…'처럼 긴 안내도 1.8초 만에 사라져 끝까지 읽을 수 없었다 */
+export function toastMs(msg, ms = 1800) {
+  const need = 1200 + String(msg || "").length * 60;
+  return Math.max(ms, Math.min(9000, need));
+}
 export function toast(msg, ms = 1800) {
   const t = $("#toast");
   t.textContent = msg; t.classList.add("on");
-  clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("on"), ms);
+  clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("on"), toastMs(msg, ms));
 }

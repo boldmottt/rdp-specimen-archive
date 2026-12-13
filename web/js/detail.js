@@ -759,6 +759,18 @@ export function renderDetail(pid, vid, override) {
   $$("[data-f]").forEach((el) => {
     el.title = el.dataset.tip || "클릭해서 수정";
     el.onclick = (e) => { e.stopPropagation(); startInline(el, pid, v.id); };
+    // 키보드로도 — 전에는 마우스로만 열 수 있어 Tab 이 사진 버튼 다음에 맨 위로 돌아갔다.
+    //   Tab 으로 닿고 Enter · Space 로 연다(열린 뒤의 Tab 은 inline.js 가 다음 칸으로 넘긴다)
+    if (!el.hasAttribute("tabindex")) el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    const dt = el.closest("dd")?.previousElementSibling;
+    const NAMES = { "v.colorName": "컬러명", "v.colorCode": "컬러코드", "v.status": "상태", "v.date": "날짜", "v.rev": "Rev", "work.plate": "동판", "v.note": "메모" };
+    const label = (dt && dt.firstChild && dt.firstChild.nodeType === 3 ? dt.firstChild.textContent.trim() : "") || NAMES[el.dataset.f] || el.dataset.f;
+    if (!el.hasAttribute("aria-label")) el.setAttribute("aria-label", `${label}: ${el.textContent.trim().replace(/^—$/, "") || "비어 있음"} — 눌러서 수정`);
+    el.onkeydown = (e) => {
+      if (el.dataset.editing || e.target !== el) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); startInline(el, pid, v.id); }
+    };
   });
   $$("[data-vsel]").forEach((el) => (el.onclick = () => { location.hash = `#/p/${encodeURIComponent(pid)}/${encodeURIComponent(el.dataset.vsel)}`; }));
   $$(".thumbs img").forEach((el) => (el.onclick = () => {

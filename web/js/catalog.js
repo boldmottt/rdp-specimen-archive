@@ -279,6 +279,21 @@ function cardHTML(p) {
     </article>`);
 }
 
+/** 읽지 못한 시편 파일 안내 — 전에는 "깨진 파일 N건 — 콘솔 확인" 알림만 잠깐 떠서, 브라우저 콘솔을 모르는 사람은
+ *  어떤 시편이 목록에서 빠졌는지 알 길이 없었다(드라이브 충돌 사본 · 반쯤 동기화된 파일). 목차 위에 파일 이름과 이유를 남긴다 */
+function loadErrorsHTML() {
+  const errs = App.loadErrors || [];
+  if (!errs.length) return "";
+  const skipped = errs.filter((e) => !/형식 오류를 빈 값으로 읽음/.test(e)).length;
+  const head = skipped
+    ? `시편 파일 ${skipped}개를 읽지 못해 목록에서 빠졌어요`
+    : `시편 파일 ${errs.length}개에 형식 오류가 있어 일부 칸을 빈 값으로 읽었어요`;
+  return `<details class="load-errs"><summary><b>${head}</b> — 눌러서 파일 보기</summary>
+      <ul>${errs.map((e) => `<li><code>${esc(e)}</code></li>`).join("")}</ul>
+      <p>데이터 폴더의 <code>patterns/</code> 에 있는 파일입니다. 드라이브 동기화가 끝나지 않았거나 같은 파일이 두 곳에서 고쳐지면 생깁니다 —
+      동기화를 확인한 뒤 새로고침하고, 그래도 남으면 <code>_backup/</code> 의 이전 버전으로 되돌리세요.</p></details>`;
+}
+
 export function renderCatalog() {
   document.body.classList.remove("prop-mode");
   ensureDe();                       // 색 정렬인데 ΔE 표가 비었으면 서버에서 한 번 받아 온다
@@ -419,6 +434,7 @@ export function renderCatalog() {
         <button class="btn-line" type="button" id="ph-tidy">정리 도구</button>
       </div>
       <div class="ph-stats">${statsHTML}</div>
+      ${loadErrorsHTML()}
     </div></section>
     <div class="wrap">
       <div class="cat">
@@ -813,7 +829,19 @@ export async function saveNewPattern() {
   }
   // 편집기 저장과 같은 정리(빈 라벨 덮어쓰기 · 공통값과 같은 컬러별 작업값 · 배합 순서)
   prepareDoc(d);
-  if (layerNoMissing(d) && !(await confirmDialog({ title: "구분 표기를 확인해 주세요", body: "구분이 'Padprint Layer'로 끝나 있습니다 (도수 숫자 없음).\n그대로 저장할까요?", ok: "저장" }))) return;
+  // 새 시편은 구분 기본값이 'Padprint Layer '라 도수를 안 적으면 늘 묻는다. 전에는 [취소]하면 그냥 멈춰
+  //   '구분' 칸이 화면 아래 어디에 있는지 찾아야 했다 → [구분 고치기]면 그 칸을 열고 커서를 끝에 둔다(숫자만 치면 된다)
+  if (layerNoMissing(d) && !(await confirmDialog({ title: "구분 표기를 확인해 주세요", body: "구분이 'Padprint Layer'로 끝나 있습니다 (도수 숫자 없음).\n그대로 저장할까요?", ok: "그대로 저장", cancel: "구분 고치기" }))) {
+    const el = document.querySelector('#view [data-f="label.type"], #view [data-f="v.label.type"]');
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      el.click();
+      // 저장 준비(prepareDoc)가 끝 공백을 지웠다 — 'Padprint Layer1' 로 붙지 않게 한 칸 띄워 둔다
+      const inp = el.querySelector(".inline-input");
+      if (inp && /^Padprint Layer$/i.test(inp.value.trim())) { inp.value = inp.value.trim() + " "; inp.setSelectionRange(inp.value.length, inp.value.length); }
+    }
+    return;
+  }
   const payload = { ...JSON.parse(JSON.stringify(d)), id };
   try {
     let r = await apiPut(`/api/patterns/${encodeURIComponent(id)}`, payload, exists ? revOf(exists) : "", !exists);
