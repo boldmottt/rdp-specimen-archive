@@ -32,10 +32,11 @@ export function allBlobs(mask, w, h) {
     if (!mask[i] || seen[i]) continue;
     let sp = 0; stack[sp++] = i; seen[i] = 1;
     let area = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+    let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
     while (sp) {
       const p = stack[--sp];
       const x = p % w, y = (p / w) | 0;
-      area++;
+      area++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
       if (x < x0) x0 = x; if (x > x1) x1 = x;
       if (y < y0) y0 = y; if (y > y1) y1 = y;
       if (x > 0 && mask[p - 1] && !seen[p - 1]) { seen[p - 1] = 1; stack[sp++] = p - 1; }
@@ -43,7 +44,7 @@ export function allBlobs(mask, w, h) {
       if (y > 0 && mask[p - w] && !seen[p - w]) { seen[p - w] = 1; stack[sp++] = p - w; }
       if (y < h - 1 && mask[p + w] && !seen[p + w]) { seen[p + w] = 1; stack[sp++] = p + w; }
     }
-    out.push({ area, x0, x1, y0, y1 });
+    out.push({ area, x0, x1, y0, y1, sx, sy, sxx, syy, sxy });
   }
   out.sort((a, b) => b.area - a.area);
   return out;
@@ -114,4 +115,173 @@ export function nextVariationId(doc) {
     ...((doc && doc.variations) || []).map((v) => Number((/^v(\d+)$/.exec(v.id || "") || [])[1] || 0)),
     Number((doc && doc.nextVarSeq) || 1) - 1) + 1;
   return "v" + String(seq).padStart(2, "0");
+}
+
+/* ---------------- 네 점(사각형) 과 원근 변환 ----------------
+ * 시편은 축에 딱 맞게 찍히지 않는다 — 위에서 비스듬히 찍으면 사다리꼴이 된다.
+ * 그래서 상자를 "축에 맞춘 사각형"이 아니라 자유로운 네 점(quad)으로 다루고,
+ * 그 네 점을 직사각형으로 펴는 원근 변환(호모그래피)을 쓴다. */
+
+/** 점 넷을 시계방향으로 돌리고, 맨 앞을 좌상단(가장 왼쪽 위)으로 맞춘다. */
+export function orderQuad(pts) {
+  const P = pts.map(([x, y]) => [x, y]);
+  const cx = (P[0][0] + P[1][0] + P[2][0] + P[3][0]) / 4;
+  const cy = (P[0][1] + P[1][1] + P[2][1] + P[3][1]) / 4;
+  P.sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
+  let k = 0;
+  for (let i = 1; i < 4; i++) if (P[i][0] + P[i][1] < P[k][0] + P[k][1]) k = i;
+  return [P[k], P[(k + 1) % 4], P[(k + 2) % 4], P[(k + 3) % 4]];
+}
+
+/** 덩어리(모멘트) → 기울어진 최소 사각형의 네 꼭짓점 (정규화 0~1). 균일한 직사각형이면 정확하다. */
+export function quadFromBlob(b, w, h) {
+  const n = Math.max(1, b.area);
+  const cx = b.sx / n, cy = b.sy / n;
+  const mxx = b.sxx / n - cx * cx;
+  const myy = b.syy / n - cy * cy;
+  const mxy = b.sxy / n - cx * cy;
+  const th = 0.5 * Math.atan2(2 * mxy, mxx - myy);
+  const T = (mxx + myy) / 2, D = Math.sqrt(Math.pow((mxx - myy) / 2, 2) + mxy * mxy);
+  const l1 = Math.max(1e-6, T + D), l2 = Math.max(1e-6, T - D);
+  const W = Math.sqrt(12 * l1), H = Math.sqrt(12 * l2);
+  const ux = Math.cos(th), uy = Math.sin(th), vx = -Math.sin(th), vy = Math.cos(th);
+  const hw = W / 2, hh = H / 2;
+  const pad = 1.012;         // 가장자리를 살짝 넉넉하게
+  const raw = [
+    [cx - hw * ux - hh * vx, cy - hw * uy - hh * vy],
+    [cx + hw * ux - hh * vx, cy + hw * uy - hh * vy],
+    [cx + hw * ux + hh * vx, cy + hw * uy + hh * vy],
+    [cx - hw * ux + hh * vx, cy - hw * uy + hh * vy],
+  ];
+  const ex = (p) => [cx + (p[0] - cx) * pad, cy + (p[1] - cy) * pad];
+  return orderQuad(raw.map(ex)).map(([x, y]) => [Math.max(0, Math.min(1, x / w)), Math.max(0, Math.min(1, y / h))]);
+}
+
+/** 회색조 → 시편 quad 들 (큰 것부터). 한 사진에 여러 개면 전부. */
+export function quadsFromGray(gray, w, h, opt = {}) {
+  const max = opt.max || 8;
+  const minArea = opt.minArea == null ? 0.02 : opt.minArea;
+  const maxArea = opt.maxArea == null ? 0.97 : opt.maxArea;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < gray.length; i++) hist[gray[i] & 255]++;
+  const thr = otsu(hist, w * h);
+  const cand = [];
+  for (const inv of [false, true]) {
+    const mask = new Uint8Array(w * h);
+    for (let i = 0; i < gray.length; i++) mask[i] = (inv ? gray[i] <= thr : gray[i] > thr) ? 1 : 0;
+    for (const b of allBlobs(mask, w, h)) {
+      if (b.x0 <= 1 || b.y0 <= 1 || b.x1 >= w - 2 || b.y1 >= h - 2) continue;   // 배경(테두리에 닿음)
+      const areaRatio = b.area / (w * h);
+      if (areaRatio < minArea || areaRatio > maxArea) continue;
+      const bw = b.x1 - b.x0 + 1, bh = b.y1 - b.y0 + 1;
+      const fill = b.area / (bw * bh);
+      if (fill < 0.45) continue;
+      const q = quadFromBlob(b, w, h);
+      cand.push({ area: b.area, q });
+    }
+  }
+  cand.sort((a, b) => b.area - a.area);
+  const out = [];
+  for (const c of cand) {
+    if (out.some((q) => quadIoU(q, c.q) > 0.5)) continue;
+    out.push(c.q);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function _bbox(q) {
+  const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  return { x0, y0, x1, y1, area: (x1 - x0) * (y1 - y0) };
+}
+
+/** 두 quad 의 겹침(바운딩 박스 기준 IoU) — 같은 시편이 두 극성에서 겹쳐 나온 것 거르기용 */
+export function quadIoU(a, b) {
+  const A = _bbox(a), B = _bbox(b);
+  const ix = Math.max(0, Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0));
+  const iy = Math.max(0, Math.min(A.y1, B.y1) - Math.max(A.y0, B.y0));
+  const inter = ix * iy;
+  const uni = A.area + B.area - inter;
+  return uni > 0 ? inter / uni : 0;
+}
+
+/** 정규화 quad → 픽셀 좌표 quad */
+export function quadPixels(q, sw, sh) {
+  return q.map(([x, y]) => [x * sw, y * sh]);
+}
+
+/** quad 를 펼쳐 낼 크기(px) — 마주보는 두 변 길이의 평균 */
+export function quadOutSize(q, sw, sh) {
+  const p = quadPixels(q, sw, sh);
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const w = (d(p[0], p[1]) + d(p[3], p[2])) / 2;
+  const h = (d(p[0], p[3]) + d(p[1], p[2])) / 2;
+  return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
+}
+
+/** from(네 점) → to(네 점) 원근 변환 계수 8개 (a,b,c,d,e,f,g,h).
+ *  x' = (a x + b y + c) / (g x + h y + 1),  y' = (d x + e y + f) / (g x + h y + 1) */
+export function homography(from, to) {
+  const A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = from[i], [X, Y] = to[i];
+    A.push([x, y, 1, 0, 0, 0, -x * X, -y * X]); b.push(X);
+    A.push([0, 0, 0, x, y, 1, -x * Y, -y * Y]); b.push(Y);
+  }
+  // 가우스 소거(부분 피벗)
+  const n = 8;
+  for (let c = 0; c < n; c++) {
+    let piv = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+    if (piv !== c) { [A[c], A[piv]] = [A[piv], A[c]]; [b[c], b[piv]] = [b[piv], b[c]]; }
+    const d = A[c][c] || 1e-12;
+    for (let r = c + 1; r < n; r++) {
+      const f = A[r][c] / d;
+      if (!f) continue;
+      for (let k = c; k < n; k++) A[r][k] -= f * A[c][k];
+      b[r] -= f * b[c];
+    }
+  }
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) {
+    let s = b[i];
+    for (let k = i + 1; k < n; k++) s -= A[i][k] * x[k];
+    x[i] = s / (A[i][i] || 1e-12);
+  }
+  return x;
+}
+
+/** 원근 변환된 이미지를 만든다 — outW×outH 직사각형의 각 픽셀을 quad 안 대응점에서 이중선형 샘플링.
+ *  src: 소스 이미지의 RGBA 픽셀(Uint8ClampedArray), sw×sh. quad: 소스 픽셀 좌표의 네 점(좌상→시계). */
+export function sampleQuad(src, sw, sh, quad, outW, outH) {
+  const out = new Uint8ClampedArray(outW * outH * 4);
+  const dst = [[0, 0], [outW, 0], [outW, outH], [0, outH]];
+  const h = homography(dst, quad);      // 출력 → 소스
+  let o = 0;
+  for (let v = 0; v < outH; v++) {
+    const py = v + 0.5;
+    for (let u = 0; u < outW; u++) {
+      const px = u + 0.5;
+      const den = h[6] * px + h[7] * py + 1 || 1e-12;
+      const sx = (h[0] * px + h[1] * py + h[2]) / den;
+      const sy = (h[3] * px + h[4] * py + h[5]) / den;
+      let fx = sx - 0.5, fy = sy - 0.5;
+      let x0 = Math.floor(fx), y0 = Math.floor(fy);
+      const tx = fx - x0, ty = fy - y0;
+      let x1 = x0 + 1, y1 = y0 + 1;
+      x0 = x0 < 0 ? 0 : x0 >= sw ? sw - 1 : x0;
+      x1 = x1 < 0 ? 0 : x1 >= sw ? sw - 1 : x1;
+      y0 = y0 < 0 ? 0 : y0 >= sh ? sh - 1 : y0;
+      y1 = y1 < 0 ? 0 : y1 >= sh ? sh - 1 : y1;
+      const i00 = (y0 * sw + x0) * 4, i10 = (y0 * sw + x1) * 4, i01 = (y1 * sw + x0) * 4, i11 = (y1 * sw + x1) * 4;
+      const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+      out[o] = src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11;
+      out[o + 1] = src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11;
+      out[o + 2] = src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11;
+      out[o + 3] = 255;
+      o += 4;
+    }
+  }
+  return out;
 }

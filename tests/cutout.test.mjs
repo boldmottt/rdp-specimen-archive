@@ -1,7 +1,7 @@
 /* 사진 정리 규칙 (cutout-rules.js) 단위 테스트 — 브라우저 없이 돈다 */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId } from "../web/js/cutout-rules.js";
+import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId, orderQuad, quadsFromGray, quadOutSize, homography, sampleQuad } from "../web/js/cutout-rules.js";
 
 /** w×h 회색조: 어두운 배경 + 가운데 밝은 사각형 */
 function scene(w, h, rect, bg = 40, fg = 210) {
@@ -80,4 +80,80 @@ test("rectsFromGray — 비슷하게 겹치는 후보는 한 번만", () => {
   const g = scene(w, h, { x: 30, y: 20, w: 120, h: 60 });
   const rs = rectsFromGray(g, w, h);
   assert.equal(rs.length, 1);
+});
+
+
+/* ---------------- 네 점(quad) · 원근 변환 ---------------- */
+
+test("orderQuad — 어느 순서로 줘도 좌상단부터 시계방향", () => {
+  const q = orderQuad([[1, 1], [0, 1], [1, 0], [0, 0]]);
+  assert.deepEqual(q, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  // 마름모꼴 — 시작점은 x+y 가 가장 작은 꼭짓점(동점이면 어느 쪽이든), 나머지는 시계방향
+  const tilted = orderQuad([[0.5, 0.1], [0.9, 0.5], [0.5, 0.9], [0.1, 0.5]]);
+  assert.ok(tilted[0][0] + tilted[0][1] <= 0.61);
+  // 연속한 세 점의 외적이 모두 같은 부호 = 볼록하고 한 방향으로 돈다
+  const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const signs = [0, 1, 2, 3].map((i) => Math.sign(cross(tilted[i], tilted[(i + 1) % 4], tilted[(i + 2) % 4])));
+  assert.equal(new Set(signs).size, 1);
+});
+
+test("quadsFromGray — 기울어진 시편도 기울어진 사각형으로 잡는다", () => {
+  const w = 300, h = 200;
+  const g = new Uint8Array(w * h).fill(30);
+  // 30도 돌린 직사각형을 채운다
+  const cx = 150, cy = 100, a = 30 * Math.PI / 180, hw = 80, hh = 40;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const dx = x - cx, dy = y - cy;
+    const u = dx * Math.cos(a) + dy * Math.sin(a);
+    const v = -dx * Math.sin(a) + dy * Math.cos(a);
+    if (Math.abs(u) <= hw && Math.abs(v) <= hh) g[y * w + x] = 220;
+  }
+  const qs = quadsFromGray(g, w, h);
+  assert.equal(qs.length, 1);
+  const q = qs[0].map(([x, y]) => [x * w, y * h]);
+  // 기울어진 사각형이므로 축에 맞춘 박스보다 좁아야 한다
+  const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+  const bboxW = Math.max(...xs) - Math.min(...xs), bboxH = Math.max(...ys) - Math.min(...ys);
+  assert.ok(bboxW < 80 * 2 * Math.cos(a) + 40 * 2 * Math.sin(a) + 12, `bboxW=${bboxW}`);
+  assert.ok(bboxH < 80 * 2 * Math.sin(a) + 40 * 2 * Math.cos(a) + 12, `bboxH=${bboxH}`);
+});
+
+test("homography — 단위 사각형을 네 점으로 정확히 보낸다", () => {
+  const quad = [[10, 20], [210, 0], [230, 90], [0, 110]];
+  const h = homography([[0, 0], [1, 0], [1, 1], [0, 1]], quad);
+  const f = (x, y) => [(h[0] * x + h[1] * y + h[2]) / (h[6] * x + h[7] * y + 1), (h[3] * x + h[4] * y + h[5]) / (h[6] * x + h[7] * y + 1)];
+  quad.forEach(([X, Y], i) => {
+    const [x, y] = f([[0, 0], [1, 0], [1, 1], [0, 1]][i][0], [[0, 0], [1, 0], [1, 1], [0, 1]][i][1]);
+    assert.ok(Math.abs(x - X) < 1e-6 && Math.abs(y - Y) < 1e-6, `꼭짓점 ${i}: (${x},${y}) vs (${X},${Y})`);
+  });
+});
+
+test("quadOutSize — 마주보는 변의 평균 길이", () => {
+  const sz = quadOutSize([[0, 0], [0.5, 0], [0.5, 0.5], [0, 0.5]], 200, 100);
+  assert.deepEqual(sz, { w: 100, h: 50 });       // 0.5×200 = 100, 0.5×100 = 50
+});
+
+test("sampleQuad — 원본과 같은 사각형이면 픽셀이 그대로", () => {
+  const sw = 6, sh = 4;
+  const src = new Uint8ClampedArray(sw * sh * 4);
+  for (let i = 0; i < sw * sh; i++) { src[i * 4] = i * 7; src[i * 4 + 1] = 255 - i; src[i * 4 + 2] = 100; src[i * 4 + 3] = 255; }
+  const out = sampleQuad(src, sw, sh, [[0, 0], [sw, 0], [sw, sh], [0, sh]], sw, sh);
+  for (let i = 0; i < sw * sh * 4; i++) assert.equal(out[i], src[i]);
+});
+
+test("sampleQuad — 사다리꼴(투시)도 직사각형으로 펴진다", () => {
+  const sw = 20, sh = 20;
+  const src = new Uint8ClampedArray(sw * sh * 4).fill(0);
+  // 왼쪽 절반 빨강, 오른쪽 절반 파랑
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+    const i = (y * sw + x) * 4;
+    src[i] = x < sw / 2 ? 250 : 10; src[i + 2] = x < sw / 2 ? 10 : 250; src[i + 3] = 255;
+  }
+  // 위가 좁고 아래가 넓은 사다리꼴
+  const quad = [[5, 0], [15, 0], [20, 20], [0, 20]];
+  const out = sampleQuad(src, sw, sh, quad, 20, 20);
+  const at = (x, y) => out[(y * 20 + x) * 4];
+  assert.ok(at(8, 0) > 150, "왼쪽 위는 빨강");
+  assert.ok(at(11, 0) < 100, "오른쪽 위는 파랑");
+  assert.ok(at(2, 19) > 200, "왼쪽 아래는 빨강");
 });

@@ -14,16 +14,17 @@
  */
 import { $, $$, App, apiGet, apiPut, apiUpload, confirmDialog, esc, normalizeDoc, revOf, toast } from "./core.js";
 import { newDoc } from "./editor.js";
-import { rectsFromGray, nextVariationId } from "./cutout-rules.js";
+import { quadsFromGray, quadOutSize, quadPixels, sampleQuad, orderQuad, nextVariationId } from "./cutout-rules.js";
 
 const CS = { queue: [], work: null, pending: [], busy: false };
 
 /* ---------------- 자동 사각형 검출 (미리보기 축소본에서) ---------------- */
 /**
- * 사진 안의 시편 사각형들을 정규화 좌표(0~1) 배열로 돌려준다 (한 장에 여러 개면 전부).
+ * 사진 안의 시편 네 점(quad)들을 정규화 좌표(0~1) 로 돌려준다 (한 장에 여러 개면 전부).
+ * 기울어 찍힌 시편도 방향(모멘트)을 보고 기울어진 사각형으로 잡는다.
  * 계산은 cutout-rules.js 에 있다(브라우저 없이 테스트한다). 여기서는 축소본 캔버스만 만든다.
  */
-export function detectRects(img) {
+export function detectQuads(img) {
   const maxSide = 600;
   const s = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
   const w = Math.max(1, Math.round(img.naturalWidth * s));
@@ -35,7 +36,7 @@ export function detectRects(img) {
   const d = ctx.getImageData(0, 0, w, h).data;
   const g = new Uint8Array(w * h);
   for (let i = 0, j = 0; j < w * h; i += 4, j++) g[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0;
-  return rectsFromGray(g, w, h);
+  return quadsFromGray(g, w, h);
 }
 
 /* ---------------- 미리보기 (낮은 해상도) + 모서리 끌기 ---------------- */
@@ -51,30 +52,37 @@ function paintWork() {
   // 상자 바깥은 어둡게 — 상자 안만 다시 그려 밝게 남긴다 (한 장에 여러 개일 때도 같다)
   ctx.fillStyle = "rgba(12,14,18,0.56)";
   ctx.fillRect(0, 0, W, H);
-  wk.rects.forEach((r) => {
+  wk.quads.forEach((q) => {
     ctx.save();
     ctx.beginPath();
-    ctx.rect(r.x * W, r.y * H, r.w * W, r.h * H);
+    ctx.moveTo(q[0][0] * W, q[0][1] * H);
+    for (let i = 1; i < 4; i++) ctx.lineTo(q[i][0] * W, q[i][1] * H);
+    ctx.closePath();
     ctx.clip();
     ctx.drawImage(wk.img, 0, 0, W, H);
     ctx.restore();
   });
-  wk.rects.forEach((r, i) => {
-    const x = r.x * W, y = r.y * H, w = r.w * W, h = r.h * H;
+  wk.quads.forEach((q, i) => {
+    const pts = q.map(([x, y]) => [x * W, y * H]);
     const on = i === wk.sel;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let k = 1; k < 4; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+    ctx.closePath();
     ctx.strokeStyle = on ? "#ff7a1a" : "#8fb7ff";
     ctx.lineWidth = on ? 2.5 : 1.5;
-    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-    // 번호 배지 (어느 상자가 몇 번째 잘라질지)
+    ctx.stroke();
+    // 번호 배지 (어느 상자가 몇 번째로 잘라질지)
+    const bx = Math.min(...pts.map((p) => p[0])) + 4, by = Math.min(...pts.map((p) => p[1])) + 4;
     ctx.fillStyle = on ? "#ff7a1a" : "#8fb7ff";
-    ctx.fillRect(x + 4, y + 4, 22, 20);
+    ctx.fillRect(bx, by, 22, 20);
     ctx.fillStyle = "#fff";
     ctx.font = "bold 14px system-ui, sans-serif";
     ctx.textBaseline = "middle";
-    ctx.fillText(String(i + 1), x + 11, y + 15);
+    ctx.fillText(String(i + 1), bx + 7, by + 11);
     if (on) {
       ctx.fillStyle = "#fff"; ctx.strokeStyle = "#ff7a1a"; ctx.lineWidth = 2;
-      [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].forEach(([hx, hy]) => {
+      pts.forEach(([hx, hy]) => {
         ctx.fillRect(hx - 6, hy - 6, 12, 12);
         ctx.strokeRect(hx - 6, hy - 6, 12, 12);
       });
@@ -82,42 +90,47 @@ function paintWork() {
   });
   const dim = $("#cut-dim");
   if (dim) {
-    const r = wk.rects[wk.sel] || { w: 0, h: 0 };
-    const sw = Math.round(r.w * wk.natW), sh = Math.round(r.h * wk.natH);
-    dim.textContent = `${wk.natW}×${wk.natH} 사진 · 상자 ${wk.sel + 1}/${wk.rects.length} — ${sw}×${sh}px (원본 해상도 그대로)`;
+    const q = wk.quads[wk.sel];
+    const sz = q ? quadOutSize(q, wk.natW, wk.natH) : { w: 0, h: 0 };
+    dim.textContent = `${wk.natW}×${wk.natH} 사진 · 상자 ${wk.sel + 1}/${wk.quads.length} — 펼칠 크기 ${sz.w}×${sz.h}px (원본 해상도 기준)`;
   }
   const btn = $("#cut-confirm");
-  if (btn) btn.textContent = wk.rects.length > 1 ? `상자 ${wk.rects.length}개 잘라 등록 대기에 넣기` : "잘라 등록 대기에 넣기";
+  if (btn) btn.textContent = wk.quads.length > 1 ? `상자 ${wk.quads.length}개 잘라 등록 대기에 넣기` : "잘라 등록 대기에 넣기";
 }
 
 function bindCanvas() {
   const cv = $("#cut-canvas");
-  let drag = null;       // {kind:"corner", i} | {kind:"move", ox, oy, r0}
+  let drag = null;       // {kind:"corner", i} | {kind:"move", ox, oy, q0}
   const local = (e) => {
     const b = cv.getBoundingClientRect();
     return { x: (e.clientX - b.left) * (cv.width / b.width), y: (e.clientY - b.top) * (cv.height / b.height) };
   };
-  const corners = (r, W, H) => [[r.x * W, r.y * H], [(r.x + r.w) * W, r.y * H], [(r.x + r.w) * W, (r.y + r.h) * H], [r.x * W, (r.y + r.h) * H]];
+  const inside = (q, px, py, W, H) => {          // 점-다각형 (사각형이 기울어도 들어오나)
+    let c = false;
+    for (let i = 0, j = 3; i < 4; j = i++) {
+      const xi = q[i][0] * W, yi = q[i][1] * H, xj = q[j][0] * W, yj = q[j][1] * H;
+      if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi)) c = !c;
+    }
+    return c;
+  };
 
   cv.addEventListener("pointerdown", (e) => {
     const wk = CS.work;
     if (!wk || CS.busy) return;
     const p = local(e), W = cv.width, H = cv.height;
-    // 1) 지금 고른 상자의 모서리를 잡았나
-    const cur = wk.rects[wk.sel];
+    // 1) 지금 고른 상자의 꼭짓점을 잡았나 — 자유롭게 옮긴다(기울이기 · 투시)
+    const cur = wk.quads[wk.sel];
     if (cur) {
-      const cs = corners(cur, W, H);
       let hit = -1;
-      cs.forEach(([cx, cy], i) => { if (Math.hypot(cx - p.x, cy - p.y) <= 14) hit = i; });
+      cur.forEach(([x, y], i) => { if (Math.hypot(x * W - p.x, y * H - p.y) <= 14) hit = i; });
       if (hit >= 0) drag = { kind: "corner", i: hit };
     }
     // 2) 아니면 안을 누른 상자를 고른다 (위에 있는 것부터) — 고른 채로 끌면 통째로 옮긴다
     if (!drag) {
-      for (let i = wk.rects.length - 1; i >= 0; i--) {
-        const r = wk.rects[i];
-        if (p.x >= r.x * W && p.x <= (r.x + r.w) * W && p.y >= r.y * H && p.y <= (r.y + r.h) * H) {
+      for (let i = wk.quads.length - 1; i >= 0; i--) {
+        if (inside(wk.quads[i], p.x, p.y, W, H)) {
           wk.sel = i;
-          drag = { kind: "move", ox: p.x, oy: p.y, r0: { ...r } };
+          drag = { kind: "move", ox: p.x, oy: p.y, q0: wk.quads[i].map(([x, y]) => [x, y]) };
           paintWork();
           break;
         }
@@ -128,21 +141,15 @@ function bindCanvas() {
   cv.addEventListener("pointermove", (e) => {
     if (!drag || !CS.work) return;
     const wk = CS.work, W = cv.width, H = cv.height, p = local(e);
-    const r = wk.rects[wk.sel];
-    if (!r) return;
-    const MIN = 24 / Math.min(W, H);
+    if (!wk.quads[wk.sel]) return;
     if (drag.kind === "corner") {
-      let x1 = r.x, y1 = r.y, x2 = r.x + r.w, y2 = r.y + r.h;
-      const nx = Math.min(1, Math.max(0, p.x / W)), ny = Math.min(1, Math.max(0, p.y / H));
-      if (drag.i === 0) { x1 = Math.min(nx, x2 - MIN); y1 = Math.min(ny, y2 - MIN); }
-      if (drag.i === 1) { x2 = Math.max(nx, x1 + MIN); y1 = Math.min(ny, y2 - MIN); }
-      if (drag.i === 2) { x2 = Math.max(nx, x1 + MIN); y2 = Math.max(ny, y1 + MIN); }
-      if (drag.i === 3) { x1 = Math.min(nx, x2 - MIN); y2 = Math.max(ny, y1 + MIN); }
-      wk.rects[wk.sel] = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+      wk.quads[wk.sel][drag.i] = [Math.min(1, Math.max(0, p.x / W)), Math.min(1, Math.max(0, p.y / H))];
     } else {
       const dx = (p.x - drag.ox) / W, dy = (p.y - drag.oy) / H;
-      const r0 = drag.r0;
-      wk.rects[wk.sel] = { x: Math.min(1 - r0.w, Math.max(0, r0.x + dx)), y: Math.min(1 - r0.h, Math.max(0, r0.y + dy)), w: r0.w, h: r0.h };
+      const xs = drag.q0.map((a) => a[0]), ys = drag.q0.map((a) => a[1]);
+      const ddx = Math.min(1 - Math.max(...xs), Math.max(-Math.min(...xs), dx));
+      const ddy = Math.min(1 - Math.max(...ys), Math.max(-Math.min(...ys), dy));
+      wk.quads[wk.sel] = drag.q0.map(([x, y]) => [x + ddx, y + ddy]);
     }
     paintWork();
   });
@@ -162,9 +169,9 @@ function showWork(file) {
       const cv = $("#cut-canvas");
       cv.width = W; cv.height = H;
       // 한 사진에 시편이 여러 개면 전부 상자로 잡는다. 못 찾으면 사진 전체 하나로 시작
-      const found = detectRects(img);
-      const rects = found.length ? found : [{ x: 0, y: 0, w: 1, h: 1 }];
-      CS.work = { file, name: file.name, url, img, natW: img.naturalWidth, natH: img.naturalHeight, rects, sel: 0 };
+      const found = detectQuads(img);
+      const quads = found.length ? found : [[[0, 0], [1, 0], [1, 1], [0, 1]]];
+      CS.work = { file, name: file.name, url, img, natW: img.naturalWidth, natH: img.naturalHeight, quads, sel: 0 };
       $("#cut-work").hidden = false;
       $("#cut-name").textContent = file.name;
       $("#cut-count2").textContent = CS.pending.length ? `남은 사진 ${CS.pending.length}장` : "";
@@ -192,27 +199,32 @@ async function cutAndSend() {
   try {
     let bmp;
     try { bmp = await createImageBitmap(wk.file); } catch (e) { throw new Error("이 사진을 브라우저가 열지 못했습니다"); }
-    const n = wk.rects.length;
+    // 원근 변환은 픽셀을 직접 샘플링하므로 원본 픽셀을 한 번 읽어 둔다
+    const sc = document.createElement("canvas");
+    sc.width = bmp.width; sc.height = bmp.height;
+    const sctx = sc.getContext("2d", { willReadFrequently: true });
+    sctx.drawImage(bmp, 0, 0);
+    const srcData = sctx.getImageData(0, 0, bmp.width, bmp.height).data;
+    const n = wk.quads.length;
     const sizes = [];
     for (let i = 0; i < n; i++) {
-      const r = wk.rects[i];
-      const sw = Math.max(1, Math.round(r.w * bmp.width));
-      const sh = Math.max(1, Math.round(r.h * bmp.height));
-      const sx = Math.min(bmp.width - sw, Math.max(0, Math.round(r.x * bmp.width)));
-      const sy = Math.min(bmp.height - sh, Math.max(0, Math.round(r.y * bmp.height)));
-      const c = document.createElement("canvas");
-      c.width = sw; c.height = sh;
-      c.getContext("2d").drawImage(bmp, sx, sy, sw, sh, 0, 0, sw, sh);
-      const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.95));
+      const q = wk.quads[i];
+      const sz = quadOutSize(q, bmp.width, bmp.height);
+      const outW = sz.w, outH = sz.h;
+      const outData = sampleQuad(srcData, bmp.width, bmp.height, quadPixels(q, bmp.width, bmp.height), outW, outH);
+      const oc = document.createElement("canvas");
+      oc.width = outW; oc.height = outH;
+      oc.getContext("2d").putImageData(new ImageData(outData, outW, outH), 0, 0);
+      const blob = await new Promise((res) => oc.toBlob(res, "image/jpeg", 0.95));
       if (!blob) throw new Error("잘라낸 이미지를 만들지 못했습니다");
       const src = n > 1 ? `${wk.name} #${i + 1}` : wk.name;
-      const r2 = await fetch(`/api/intake?src=${encodeURIComponent(src)}&w=${sw}&h=${sh}`, {
+      const r2 = await fetch(`/api/intake?src=${encodeURIComponent(src)}&w=${outW}&h=${outH}`, {
         method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob,
       });
       const j = await r2.json().catch(() => ({}));
       if (!r2.ok || j.ok === false) throw new Error(j.error || "등록 대기에 넣지 못했습니다");
       done++;
-      sizes.push(`${sw}×${sh}`);
+      sizes.push(`${outW}×${outH}`);
     }
     if (bmp.close) bmp.close();
     URL.revokeObjectURL(wk.url);
@@ -222,7 +234,7 @@ async function cutAndSend() {
   } catch (e) {
     // 일부만 들어갔으면 그 상자는 뺀다 — 다시 누를 때 같은 것이 두 번 들어가지 않게
     if (done && CS.work) {
-      CS.work.rects.splice(0, done);
+      CS.work.quads.splice(0, done);
       CS.work.sel = 0;
       paintWork();
       await loadQueue();
@@ -417,12 +429,14 @@ export function renderCutout() {
           <div class="cut-boxbtns">
             <button type="button" class="btn-line" id="cut-add">+ 상자 추가</button>
             <button type="button" class="btn-line" id="cut-remove">이 상자 빼기</button>
+            <button type="button" class="btn-line" id="cut-square">수평수직으로 펴기</button>
           </div>
           <button type="button" class="btn" id="cut-confirm">잘라 등록 대기에 넣기</button>
           <button type="button" class="btn-line" id="cut-skip">건너뛰기</button>
           <button type="button" class="btn-line" id="cut-reset">자동으로 다시 잡기</button>
-          <p class="cut-tip">한 사진에 시편이 여러 개면 상자도 여러 개입니다. 상자 안을 누르면 그 상자가 골라지고(주황색),
-            모서리를 끌어 고치거나 상자 안을 끌어 옮깁니다. 빠진 시편은 <b>+ 상자 추가</b> 로 그려 넣으세요.</p>
+          <p class="cut-tip">모서리 네 점은 각각 자유롭게 끌 수 있습니다 — 기울이거나 사다리꼴(투시)이 돼도
+            네 점을 시편 꼭짓점에 맞추면 반듯한 직사각형으로 펴집니다. 상자 안을 누르면 그 상자가 골라지고(주황색),
+            안을 끌면 통째로 옮겨집니다. 빠진 시편은 <b>+ 상자 추가</b>, 기울어진 것을 축에 맞추려면 <b>수평수직으로 펴기</b>.</p>
         </div>
       </div>
       <h2 class="cut-h2">등록 대기 <span id="cut-count"></span></h2>
@@ -442,8 +456,8 @@ export function renderCutout() {
   $("#cut-skip").onclick = () => { if (CS.work) { URL.revokeObjectURL(CS.work.url); CS.work = null; nextPhoto(); } };
   $("#cut-reset").onclick = () => {
     if (!CS.work) return;
-    const rs = detectRects(CS.work.img);
-    CS.work.rects = rs.length ? rs : [{ x: 0, y: 0, w: 1, h: 1 }];
+    const qs = detectQuads(CS.work.img);
+    CS.work.quads = qs.length ? qs : [[[0, 0], [1, 0], [1, 1], [0, 1]]];
     CS.work.sel = 0;
     paintWork();
   };
@@ -451,20 +465,32 @@ export function renderCutout() {
     const wk = CS.work;
     if (!wk) return;
     // 새 상자 — 가운데쯤에 만든 뒤 이미 있는 상자와 겹치면 조금씩 비켜 놓는다
-    const r = { x: 0.30, y: 0.30, w: 0.34, h: 0.34 };
+    let x = 0.30, y = 0.30, w = 0.34, h = 0.34;
+    const hit = (q) => {
+      const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+      return Math.min(...xs) < x + w && Math.max(...xs) > x && Math.min(...ys) < y + h && Math.max(...ys) > y;
+    };
     let k = 0;
-    const hit = (b) => b.x < r.x + r.w && b.x + b.w > r.x && b.y < r.y + r.h && b.y + b.h > r.y;
-    while (wk.rects.some(hit) && k++ < 12) { r.x = Math.min(0.60, r.x + 0.05); r.y = Math.min(0.60, r.y + 0.05); }
-    wk.rects.push(r);
-    wk.sel = wk.rects.length - 1;
+    while (wk.quads.some(hit) && k++ < 12) { x = Math.min(0.60, x + 0.05); y = Math.min(0.60, y + 0.05); }
+    wk.quads.push([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+    wk.sel = wk.quads.length - 1;
     paintWork();
   };
   $("#cut-remove").onclick = () => {
     const wk = CS.work;
     if (!wk) return;
-    if (wk.rects.length <= 1) { toast("상자가 하나뿐입니다 — 모서리를 끌어 고치세요"); return; }
-    wk.rects.splice(wk.sel, 1);
-    wk.sel = Math.max(0, Math.min(wk.sel, wk.rects.length - 1));
+    if (wk.quads.length <= 1) { toast("상자가 하나뿐입니다 — 모서리를 끌어 고치세요"); return; }
+    wk.quads.splice(wk.sel, 1);
+    wk.sel = Math.max(0, Math.min(wk.sel, wk.quads.length - 1));
+    paintWork();
+  };
+  $("#cut-square").onclick = () => {          // 기울어진 상자를 축에 맞춘 사각형으로 되돌리기
+    const wk = CS.work;
+    if (!wk || !wk.quads[wk.sel]) return;
+    const q = orderQuad(wk.quads[wk.sel]);
+    const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+    const x = Math.min(...xs), y = Math.min(...ys), x2 = Math.max(...xs), y2 = Math.max(...ys);
+    wk.quads[wk.sel] = [[x, y], [x2, y], [x2, y2], [x, y2]];
     paintWork();
   };
   $("#cut-list").addEventListener("click", (e) => {
