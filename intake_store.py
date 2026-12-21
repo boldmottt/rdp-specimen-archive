@@ -12,7 +12,7 @@ import time
 import uuid
 
 ID_RE = re.compile(r"^i[0-9a-zA-Z_-]{4,40}$")
-EDITABLE = ("code", "colorCode", "colorName", "note", "src")
+EDITABLE = ("code", "colorCode", "colorName", "note", "src", "layers")
 
 
 def _dir(data):
@@ -67,7 +67,8 @@ def add(data, raw: bytes, ext: str, w: int = 0, h: int = 0, src: str = ""):
     with open(os.path.join(_dir(data), fname), "wb") as f:
         f.write(raw)
     item = {"id": item_id, "file": fname, "w": int(w or 0), "h": int(h or 0), "src": str(src or "")[:200],
-            "addedAt": time.strftime("%Y-%m-%dT%H:%M:%S"), "code": "", "colorCode": "", "colorName": "", "note": ""}
+                        "addedAt": time.strftime("%Y-%m-%dT%H:%M:%S"), "code": "", "colorCode": "", "colorName": "", "note": "",
+            "layers": [{"layer": "1도", "plate": "", "pattern": ""}]}
     doc["items"].append(item)
     save(data, doc)
     return item
@@ -80,7 +81,22 @@ def update(data, item_id, patch):
         if it.get("id") == item_id:
             if isinstance(patch, dict):
                 for k in EDITABLE:
-                    if k in patch:
+                    if k not in patch:
+                        continue
+                    if k == "layers":
+                        # 도수별 동판 번호·패턴 정보 배열 검증 (최대 12개, 각 값 100자)
+                        raw_layers = patch[k]
+                        if isinstance(raw_layers, list):
+                            cleaned = []
+                            for idx, row in enumerate(raw_layers[:12]):
+                                if not isinstance(row, dict):
+                                    continue
+                                layer = str(row.get("layer") or f"{idx + 1}도").strip()[:100]
+                                plate = str(row.get("plate") if row.get("plate") is not None else "")[:100]
+                                pattern = str(row.get("pattern") if row.get("pattern") is not None else "")[:100]
+                                cleaned.append({"layer": layer or f"{idx + 1}도", "plate": plate, "pattern": pattern})
+                            it[k] = cleaned
+                    else:
                         it[k] = str(patch[k] if patch[k] is not None else "")[:200]
             save(data, doc)
             return it

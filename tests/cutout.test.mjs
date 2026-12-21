@@ -1,7 +1,7 @@
 /* 사진 정리 규칙 (cutout-rules.js) 단위 테스트 — 브라우저 없이 돈다 */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId, orderQuad, quadsFromGray, quadOutSize, homography, sampleQuad, pointToSegDist, hitEdge, rotateData90 } from "../web/js/cutout-rules.js";
+import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId, orderQuad, quadsFromGray, quadOutSize, homography, sampleQuad, pointToSegDist, hitEdge, rotateData90, rotateQuad90 } from "../web/js/cutout-rules.js";
 
 /** w×h 회색조: 어두운 배경 + 가운데 밝은 사각형 */
 function scene(w, h, rect, bg = 40, fg = 210) {
@@ -172,4 +172,19 @@ test("hitEdge — 꼭짓점이 아닌 변 근처를 누르면 그 변(0~3)을 �
   assert.equal(hitEdge(q, 50, 12, W, H, 8), 0);     // 위 변
   assert.equal(hitEdge(q, 88, 50, W, H, 8), 1);     // 오른 변
   assert.equal(hitEdge(q, 50, 50, W, H, 8), -1);    // 한가운데는 어느 변도 아님
+});
+
+
+test("rotateQuad90 — 시계방향으로 돌리면 좌표가 (1-y, x) 로 간다", () => {
+  const q = [[0.1, 0.2], [0.5, 0.2], [0.5, 0.6], [0.1, 0.6]];
+  const r = rotateQuad90(q, 1);
+  // (x,y) -> (1-y, x): (0.1,0.2) -> (0.8,0.1)
+  const pts = r.map(([x, y]) => [Math.round(x * 10), Math.round(y * 10)]);
+  assert.ok(pts.some(([x, y]) => x === 8 && y === 1), JSON.stringify(pts));
+  // 네 번 돌리면 제자리
+  let back = q;
+  for (let i = 0; i < 4; i++) back = rotateQuad90(back, 1);
+  for (let i = 0; i < 4; i++) {
+    assert.ok(Math.abs(back[i][0] - q[i][0]) < 1e-9 && Math.abs(back[i][1] - q[i][1]) < 1e-9);
+  }
 });

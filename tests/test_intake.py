@@ -50,6 +50,20 @@ class TestStore(unittest.TestCase):
         self.assertEqual(intake_store.list_items(self.dir), [])
         self.assertIsNone(intake_store.image_path(self.dir, it["id"]))
 
+    def test_layers_list_roundtrip(self):
+        it = intake_store.add(self.dir, png_bytes(), ".png", 40, 20, "a.png")
+        self.assertEqual(it["layers"], [{"layer": "1도", "plate": "", "pattern": ""}])
+        up = intake_store.update(self.dir, it["id"], {"layers": [
+            {"layer": "1도", "plate": "26_136", "pattern": "M-1 1도"},
+            {"layer": "2도", "plate": "26_137", "pattern": ""},
+        ]})
+        self.assertEqual(len(up["layers"]), 2)
+        self.assertEqual(up["layers"][0]["plate"], "26_136")
+        self.assertEqual(up["layers"][1]["layer"], "2도")
+        # 이상한 모양은 무시하고 배열만 받는다
+        up2 = intake_store.update(self.dir, it["id"], {"layers": "not-a-list"})
+        self.assertEqual(len(up2["layers"]), 2)
+
     def test_bad_id_rejected(self):
         with self.assertRaises(ValueError):
             intake_store.update(self.dir, "../../etc/passwd", {"code": "x"})

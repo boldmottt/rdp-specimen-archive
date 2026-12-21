@@ -321,3 +321,9 @@ export function rotateData90(data, w, h) {
   }
   return { data: out, w: h, h: w };
 }
+
+/** 정규화 quad(0~1) 를 90도 돌린다. dir > 0 이면 시계방향, dir < 0 이면 반시계방향. */
+export function rotateQuad90(q, dir = 1) {
+  const pts = q.map(([x, y]) => (dir >= 0 ? [1 - y, x] : [y, 1 - x]));
+  return orderQuad(pts);
+}

@@ -14,9 +14,9 @@
  */
 import { $, $$, App, apiGet, apiPut, apiUpload, confirmDialog, esc, normalizeDoc, revOf, toast } from "./core.js";
 import { newDoc } from "./editor.js";
-import { quadsFromGray, quadOutSize, quadPixels, sampleQuad, orderQuad, nextVariationId, hitEdge, rotateData90 } from "./cutout-rules.js";
+import { quadsFromGray, quadOutSize, quadPixels, sampleQuad, orderQuad, nextVariationId, hitEdge, rotateData90, rotateQuad90 } from "./cutout-rules.js";
 
-const CS = { queue: [], work: null, pending: [], busy: false, edge: -1, zoom: 5 };
+const CS = { queue: [], work: null, pending: [], busy: false, edge: -1, zoom: 2 };
 
 /* ---------------- 자동 사각형 검출 (미리보기 축소본에서) ---------------- */
 /**
@@ -24,26 +24,37 @@ const CS = { queue: [], work: null, pending: [], busy: false, edge: -1, zoom: 5 
  * 기울어 찍힌 시편도 방향(모멘트)을 보고 기울어진 사각형으로 잡는다.
  * 계산은 cutout-rules.js 에 있다(브라우저 없이 테스트한다). 여기서는 축소본 캔버스만 만든다.
  */
-function previewGray(img) {
+/** img(또는 ImageBitmap)를 rot(0~3, 시계방향 90도 횟수)만큼 돌려 w×h 영역에 그린다 */
+function drawRotated(ctx, img, rot, w, h) {
+  ctx.save();
+  if (rot === 1) { ctx.translate(w, 0); ctx.rotate(Math.PI / 2); ctx.drawImage(img, 0, 0, h, w); }
+  else if (rot === 2) { ctx.translate(w, h); ctx.rotate(Math.PI); ctx.drawImage(img, 0, 0, w, h); }
+  else if (rot === 3) { ctx.translate(0, h); ctx.rotate(-Math.PI / 2); ctx.drawImage(img, 0, 0, h, w); }
+  else { ctx.drawImage(img, 0, 0, w, h); }
+  ctx.restore();
+}
+
+function previewGray(img, rot = 0) {
   const maxSide = 600;
-  const s = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.max(1, Math.round(img.naturalWidth * s));
-  const h = Math.max(1, Math.round(img.naturalHeight * s));
+  const natW = rot % 2 ? img.naturalHeight : img.naturalWidth;
+  const natH = rot % 2 ? img.naturalWidth : img.naturalHeight;
+  const s = Math.min(1, maxSide / Math.max(natW, natH));
+  const w = Math.max(1, Math.round(natW * s));
+  const h = Math.max(1, Math.round(natH * s));
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   const ctx = c.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(img, 0, 0, w, h);
+  drawRotated(ctx, img, rot, w, h);
   const d = ctx.getImageData(0, 0, w, h).data;
   const g = new Uint8Array(w * h);
   for (let i = 0, j = 0; j < w * h; i += 4, j++) g[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0;
   return { gray: g, w, h };
 }
 
-export function detectQuads(img) {
-  const { gray, w, h } = previewGray(img);
+export function detectQuads(img, rot = 0) {
+  const { gray, w, h } = previewGray(img, rot);
   return quadsFromGray(gray, w, h);
 }
-
 /* ---------------- 미리보기 (낮은 해상도) + 모서리 끌기 ---------------- */
 const MAX_PREVIEW = 760;
 
@@ -53,7 +64,7 @@ function paintWork() {
   const cv = $("#cut-canvas"), ctx = cv.getContext("2d");
   const W = cv.width, H = cv.height;
   ctx.clearRect(0, 0, W, H);
-  ctx.drawImage(wk.img, 0, 0, W, H);
+  drawRotated(ctx, wk.img, wk.rot || 0, W, H);
   // 상자 바깥은 어둡게 — 상자 안만 다시 그려 밝게 남긴다 (한 장에 여러 개일 때도 같다)
   ctx.fillStyle = "rgba(12,14,18,0.56)";
   ctx.fillRect(0, 0, W, H);
@@ -64,7 +75,7 @@ function paintWork() {
     for (let i = 1; i < 4; i++) ctx.lineTo(q[i][0] * W, q[i][1] * H);
     ctx.closePath();
     ctx.clip();
-    ctx.drawImage(wk.img, 0, 0, W, H);
+    drawRotated(ctx, wk.img, wk.rot || 0, W, H);
     ctx.restore();
   });
   wk.quads.forEach((q, i) => {
@@ -121,17 +132,25 @@ function paintWork() {
 function drawLoupe(nx, ny) {
   const wk = CS.work, cv = $("#cut-canvas"), lp = $("#cut-loupe");
   if (!wk || !cv || !lp) return;
-  const SIZE = lp.width, ZOOM = CS.zoom || 5;
+  const SIZE = lp.width, ZOOM = Math.max(0.5, Number(CS.zoom) || 2);
   const lctx = lp.getContext("2d");
-  // 미리보기 1px 당 원본 픽셀 수 — 원본(wk.img)에서 직접 잘라 선명하게 확대
+  // 미리보기 1px 당 원본 픽셀 수 — 원본(wk.img)에서 직접 잘라 회전 반영해 선명하게 확대
   const scale = wk.natW / Math.max(1, cv.width);
   const sw = (SIZE / ZOOM) * scale, sh = (SIZE / ZOOM) * scale;
-  const cx = nx * wk.natW, cy = ny * wk.natH;
+  const rot = wk.rot || 0;
+  // 회전된 좌표(nx, ny) → 원본 이미지 좌표(ox, oy)
+  const ox = rot === 1 ? ny : rot === 2 ? 1 - nx : rot === 3 ? 1 - ny : nx;
+  const oy = rot === 1 ? 1 - nx : rot === 2 ? 1 - ny : rot === 3 ? nx : ny;
+  const cx = ox * wk.origW, cy = oy * wk.origH;
+  const mid = SIZE / 2;
   lctx.fillStyle = "#111";
   lctx.fillRect(0, 0, SIZE, SIZE);
-  lctx.drawImage(wk.img, cx - sw / 2, cy - sh / 2, sw, sh, 0, 0, SIZE, SIZE);
+  lctx.save();
+  lctx.translate(mid, mid);
+  if (rot) lctx.rotate((rot * Math.PI) / 2);
+  lctx.drawImage(wk.img, cx - sw / 2, cy - sh / 2, sw, sh, -mid, -mid, SIZE, SIZE);
+  lctx.restore();
   // 십자선 + 현재 꼭짓점 위치
-  const mid = SIZE / 2;
   lctx.strokeStyle = "rgba(255,255,255,0.85)";
   lctx.lineWidth = 1;
   lctx.beginPath();
@@ -148,7 +167,6 @@ function drawLoupe(nx, ny) {
   lp.classList.toggle("left", nx >= 0.5);
   lp.hidden = false;
 }
-
 function hideLoupe() {
   const lp = $("#cut-loupe");
   if (lp) lp.hidden = true;
@@ -266,7 +284,7 @@ function showWork(file) {
       cv.width = W; cv.height = H;
       // 한 사진에 시편이 여러 개면 전부 상자로 잡는다. 못 찾으면 0개로 시작
       const quads = detectQuads(img);
-      CS.work = { file, name: file.name, url, img, natW: img.naturalWidth, natH: img.naturalHeight, quads, sel: quads.length ? 0 : -1 };
+            CS.work = { file, name: file.name, url, img, rot: 0, origW: img.naturalWidth, origH: img.naturalHeight, natW: img.naturalWidth, natH: img.naturalHeight, quads, sel: quads.length ? 0 : -1 };
       $("#cut-work").hidden = false;
       $("#cut-name").textContent = file.name;
       $("#cut-count2").textContent = CS.pending.length ? `남은 사진 ${CS.pending.length}장` : "";
@@ -276,6 +294,22 @@ function showWork(file) {
     img.onerror = () => { URL.revokeObjectURL(url); toast(`사진을 열지 못했습니다: ${file.name}`); resolve(); };
     img.src = url;
   });
+}
+
+/** 현재 사진을 90도 회전(dir: -1 왼쪽, +1 오른쪽)하고 상자 좌표도 같이 돌린다 */
+function rotateWork(dir) {
+  const wk = CS.work;
+  if (!wk || CS.busy) return;
+  wk.rot = ((wk.rot || 0) + (dir >= 0 ? 1 : 3)) % 4;
+  wk.natW = wk.rot % 2 ? wk.origH : wk.origW;
+  wk.natH = wk.rot % 2 ? wk.origW : wk.origH;
+  const s = Math.min(1, MAX_PREVIEW / Math.max(wk.natW, wk.natH));
+  const cv = $("#cut-canvas");
+  cv.width = Math.max(1, Math.round(wk.natW * s));
+  cv.height = Math.max(1, Math.round(wk.natH * s));
+  wk.quads = wk.quads.map((q) => rotateQuad90(q, dir));
+  CS.edge = -1;
+  paintWork();
 }
 
 function nextPhoto() {
@@ -297,17 +331,19 @@ async function cutAndSend() {
     try { bmp = await createImageBitmap(wk.file); } catch (e) { throw new Error("이 사진을 브라우저가 열지 못했습니다"); }
     // 원근 변환은 픽셀을 직접 샘플링하므로 원본 픽셀을 한 번 읽어 둔다
     const sc = document.createElement("canvas");
-    sc.width = bmp.width; sc.height = bmp.height;
+    const rot = wk.rot || 0;
+    sc.width = rot % 2 ? bmp.height : bmp.width;
+    sc.height = rot % 2 ? bmp.width : bmp.height;
     const sctx = sc.getContext("2d", { willReadFrequently: true });
-    sctx.drawImage(bmp, 0, 0);
-    const srcData = sctx.getImageData(0, 0, bmp.width, bmp.height).data;
+    drawRotated(sctx, bmp, rot, sc.width, sc.height);
+    const srcData = sctx.getImageData(0, 0, sc.width, sc.height).data;
     const n = wk.quads.length;
     const sizes = [];
     for (let i = 0; i < n; i++) {
       const q = wk.quads[i];
-      const sz = quadOutSize(q, bmp.width, bmp.height);
+      const sz = quadOutSize(q, sc.width, sc.height);
       let outW = sz.w, outH = sz.h;
-      let outData = sampleQuad(srcData, bmp.width, bmp.height, quadPixels(q, bmp.width, bmp.height), outW, outH);
+      let outData = sampleQuad(srcData, sc.width, sc.height, quadPixels(q, sc.width, sc.height), outW, outH);
       // 시편은 가로가 길다 — 세로로 나오면 시계방향 90도 돌려 가로로 맞춘다
       if (outH > outW) {
         const r = rotateData90(outData, outW, outH);
@@ -358,6 +394,76 @@ async function loadQueue() {
   paintQueue();
 }
 
+/** 항목의 도수 배열을 정리해 돌려준다 (비어 있으면 기본 1도 행 하나) */
+function layersOf(it) {
+  if (Array.isArray(it && it.layers) && it.layers.length) {
+    return it.layers.map((r, i) => ({
+      layer: String((r && r.layer) || `${i + 1}도`),
+      plate: String((r && r.plate) || ""),
+      pattern: String((r && r.pattern) || ""),
+    }));
+  }
+  return [{ layer: "1도", plate: "", pattern: "" }];
+}
+
+/** 도수 배열 → variation 에 넣을 layerPlates / layerPatterns 맵 (빈 값 제외) */
+function layersToMaps(layers) {
+  const layerPlates = {}, layerPatterns = {};
+  (layers || []).forEach((r, i) => {
+    const key = String((r && r.layer) || `${i + 1}도`).trim();
+    const plate = String((r && r.plate) || "").trim();
+    const pattern = String((r && r.pattern) || "").trim();
+    if (key && plate) layerPlates[key] = plate;
+    if (key && pattern) layerPatterns[key] = pattern;
+  });
+  return { layerPlates, layerPatterns };
+}
+
+function renderLayerRows(layers) {
+  return layers.map((r, i) => `
+    <div class="cut-layer-row" data-lidx="${i}">
+      <span class="cut-layer-tag">${esc(r.layer || `${i + 1}도`)}</span>
+      <input data-lf="plate" value="${esc(r.plate || "")}" placeholder="동판 번호 (예: 26_136)">
+      <input data-lf="pattern" value="${esc(r.pattern || "")}" placeholder="패턴 정보">
+      ${layers.length > 1 ? `<button type="button" class="btn-line cut-layer-del" data-act="del-layer" title="이 도수 빼기">×</button>` : `<span class="cut-layer-pad"></span>`}
+    </div>`).join("");
+}
+
+/** 등록 대기 항목 1개의 입력값을 서버에 저장 */
+async function saveItemRow(row) {
+  const body = {};
+  row.querySelectorAll("input[data-f]").forEach((x) => { body[x.dataset.f] = x.value; });
+  body.layers = [...row.querySelectorAll(".cut-layer-row")].map((lr, i) => ({
+    layer: `${i + 1}도`,
+    plate: (lr.querySelector('input[data-lf="plate"]') || {}).value || "",
+    pattern: (lr.querySelector('input[data-lf="pattern"]') || {}).value || "",
+  }));
+  const it = CS.queue.find((x) => x.id === row.dataset.id);
+  if (it) Object.assign(it, body);
+  try {
+    await fetch(`/api/intake/${encodeURIComponent(row.dataset.id)}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  } catch (e) { toast("저장 실패"); }
+}
+
+/** 썸네일 더블클릭 시 큰 이미지 보기 창 */
+function openImageModal(src, title) {
+  let dlg = document.getElementById("cut-img-dlg");
+  if (!dlg) {
+    dlg = document.createElement("dialog");
+    dlg.id = "cut-img-dlg";
+    dlg.className = "confirm-dialog cut-img-dlg";
+    dlg.innerHTML = `<div class="cut-img-head"><span id="cut-img-title"></span><button type="button" class="btn-line" id="cut-img-close">닫기</button></div><img id="cut-img-full" alt="">`;
+    document.body.appendChild(dlg);
+    dlg.querySelector("#cut-img-close").onclick = () => dlg.close();
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  }
+  dlg.querySelector("#cut-img-title").textContent = title || "";
+  dlg.querySelector("#cut-img-full").src = src;
+  dlg.showModal();
+}
+
 function paintQueue() {
   const box = $("#cut-list");
   if (!box) return;
@@ -366,13 +472,22 @@ function paintQueue() {
     box.innerHTML = `<p class="cut-empty">등록 대기가 비어 있습니다. 사진을 넣고 잘라 넣으면 여기에 쌓입니다.</p>`;
     return;
   }
-  box.innerHTML = CS.queue.map((it) => `
+  box.innerHTML = CS.queue.map((it) => {
+    const layers = layersOf(it);
+    return `
     <div class="cut-item" data-id="${esc(it.id)}">
-      <img class="cut-thumb" src="/api/intake/${encodeURIComponent(it.id)}/img" alt="" loading="lazy">
+      <img class="cut-thumb" src="/api/intake/${encodeURIComponent(it.id)}/img" alt="" title="마우스를 올리면 크게 보이고, 더블클릭하면 전체 창으로 봅니다" loading="lazy">
       <div class="cut-meta">
         <label>패턴 코드<input data-f="code" list="cut-codes" value="${esc(it.code || "")}" placeholder="예: M-01120-M1"></label>
         <label>컬러 코드<input data-f="colorCode" value="${esc(it.colorCode || "")}" placeholder="예: BK"></label>
         <label>컬러명<input data-f="colorName" value="${esc(it.colorName || "")}" placeholder="예: 블랙"></label>
+        <div class="cut-layers">
+          <div class="cut-layers-head">
+            <span>동판 번호 · 패턴 정보</span>
+            <button type="button" class="btn-line cut-layer-add" data-act="add-layer">+ 도수 추가</button>
+          </div>
+          <div class="cut-layers-body">${renderLayerRows(layers)}</div>
+        </div>
         <div class="cut-src">${esc(it.src || "")} · ${it.w || "?"}×${it.h || "?"}px</div>
       </div>
       <div class="cut-acts">
@@ -380,35 +495,32 @@ function paintQueue() {
         <button type="button" class="btn-line" data-act="new">새 패턴으로</button>
         <button type="button" class="btn-line" data-act="del">지우기</button>
       </div>
-    </div>`).join("");
+    </div>`;
+  }).join("");
   // 패턴 코드 자동완성 — 이미 있는 시편 코드
   let dl = $("#cut-codes");
   if (!dl) { dl = document.createElement("datalist"); dl.id = "cut-codes"; document.body.appendChild(dl); }
   dl.innerHTML = App.patterns.map((p) => `<option value="${esc((p.pattern || {}).code || "")}">${esc(p.project)} · ${esc((p.pattern || {}).nameKo || (p.pattern || {}).name || "")}</option>`).join("");
-  box.querySelectorAll("input[data-f]").forEach((inp) => {
-    inp.addEventListener("change", async () => {
-      const item = inp.closest(".cut-item");
-      const body = {};
-      item.querySelectorAll("input[data-f]").forEach((x) => { body[x.dataset.f] = x.value; });
-      try {
-        await fetch(`/api/intake/${encodeURIComponent(item.dataset.id)}`, {
-          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-        });
-      } catch (e) { toast("저장 실패"); }
+  box.querySelectorAll(".cut-item").forEach((row) => {
+    row.addEventListener("change", (e) => {
+      if (e.target.matches("input[data-f], input[data-lf]")) saveItemRow(row);
     });
   });
 }
-
 function itemOf(el) {
   const row = el.closest(".cut-item");
   const it = CS.queue.find((x) => x.id === row.dataset.id);
   if (it) {
     // 칸에 방금 친 값이 CS.queue 에는 아직 없다(저장은 change 때) — 화면 값을 먼저 읽는다
     row.querySelectorAll("input[data-f]").forEach((x) => { it[x.dataset.f] = x.value; });
+    it.layers = [...row.querySelectorAll(".cut-layer-row")].map((lr, i) => ({
+      layer: `${i + 1}도`,
+      plate: (lr.querySelector('input[data-lf="plate"]') || {}).value || "",
+      pattern: (lr.querySelector('input[data-lf="pattern"]') || {}).value || "",
+    }));
   }
   return it;
 }
-
 async function deleteItem(it) {
   const ok = await confirmDialog({ title: "등록 대기에서 지우기", body: `${it.src || "사진"} 을(를) 지울까요?`, ok: "지우기", danger: true });
   if (!ok) return;
@@ -474,7 +586,11 @@ async function mergeInto(it) {
     const vid = nextVariationId(doc);
     const seq = Number(vid.slice(1));
     doc.variations = doc.variations || [];
-    doc.variations.push({ id: vid, colorName: pick.colorName, colorCode: pick.colorCode, coating: [], status: "", date: "", images: [], mixes: [], note: "" });
+        const { layerPlates, layerPatterns } = layersToMaps(it.layers);
+    const vNew = { id: vid, colorName: pick.colorName, colorCode: pick.colorCode, coating: [], status: "", date: "", images: [], mixes: [], note: "" };
+    if (Object.keys(layerPlates).length) vNew.layerPlates = layerPlates;
+    if (Object.keys(layerPatterns).length) vNew.layerPatterns = layerPatterns;
+    doc.variations.push(vNew);
     doc.nextVarSeq = seq + 1;
     let r = await apiPut(`/api/patterns/${encodeURIComponent(pick.pid)}`, doc, revOf(src));
     // 사진을 패턴 폴더로 올린다 — 성공해야 등록 대기에서 지운다 (실패하면 다시 시도할 수 있게)
@@ -503,6 +619,9 @@ async function toNewPattern(it) {
   const v0 = d.variations[0];
   v0.colorCode = it.colorCode || "";
   v0.colorName = it.colorName || "";
+  const { layerPlates, layerPatterns } = layersToMaps(it.layers);
+  if (Object.keys(layerPlates).length) v0.layerPlates = layerPlates;
+  if (Object.keys(layerPatterns).length) v0.layerPatterns = layerPatterns;
   const blob = await (await fetch(`/api/intake/${encodeURIComponent(it.id)}/img`)).blob();
   const f = new File([blob], `${it.id}.jpg`, { type: "image/jpeg" });
   App.newDraft = d;
@@ -531,13 +650,18 @@ export function renderCutout() {
           <div id="cut-count2" class="cut-dim"></div>
           <div id="cut-dim" class="cut-dim"></div>
           <div class="cut-boxbtns">
+            <button type="button" class="btn-line" id="cut-rot-l">↺ 왼쪽 90°</button>
+            <button type="button" class="btn-line" id="cut-rot-r">↻ 오른쪽 90°</button>
+          </div>
+          <div class="cut-boxbtns">
             <button type="button" class="btn-line" id="cut-add">+ 상자 추가</button>
             <button type="button" class="btn-line" id="cut-remove">이 상자 빼기</button>
             <button type="button" class="btn-line" id="cut-square">수평수직으로 펴기</button>
           </div>
           <div class="cut-zoom" id="cut-zoom">
             <span>확대</span>
-            ${[3, 5, 8, 12].map((z) => `<button type="button" class="btn-line${CS.zoom === z ? " active" : ""}" data-z="${z}">×${z}</button>`).join("")}
+            ${[1.5, 2, 3].map((z) => `<button type="button" class="btn-line${CS.zoom === z ? " active" : ""}" data-z="${z}">×${z}</button>`).join("")}
+            <input type="number" id="cut-zoom-in" min="0.5" max="30" step="0.5" value="${CS.zoom}" aria-label="루페 배수 직접 입력">
           </div>
           <button type="button" class="btn" id="cut-confirm">잘라 등록 대기에 넣기</button>
           <button type="button" class="btn-line" id="cut-skip">건너뛰기</button>
@@ -550,6 +674,7 @@ export function renderCutout() {
       <h2 class="cut-h2">등록 대기 <span id="cut-count"></span></h2>
       <div id="cut-list" class="cut-list"></div>
       <datalist id="cut-codes"></datalist>
+      <div id="cut-hover-pop" class="cut-hover-pop" hidden><img alt=""></div>
     </div>`;
 
   bindCanvas();
@@ -562,9 +687,11 @@ export function renderCutout() {
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); });
   $("#cut-confirm").onclick = cutAndSend;
   $("#cut-skip").onclick = () => { if (CS.work) { URL.revokeObjectURL(CS.work.url); CS.work = null; nextPhoto(); } };
+  $("#cut-rot-l").onclick = () => rotateWork(-1);
+  $("#cut-rot-r").onclick = () => rotateWork(1);
   $("#cut-reset").onclick = () => {
     if (!CS.work) return;
-    const qs = detectQuads(CS.work.img);
+    const qs = detectQuads(CS.work.img, CS.work.rot || 0);
     CS.work.quads = qs;
     CS.work.sel = qs.length ? 0 : -1;
     CS.edge = -1;
@@ -573,15 +700,36 @@ export function renderCutout() {
   $("#cut-add").onclick = () => {
     const wk = CS.work;
     if (!wk) return;
-    // 새 상자 — 가운데쯤에 만든 뒤 이미 있는 상자와 겹치면 조금씩 비켜 놓는다
-    let x = 0.30, y = 0.30, w = 0.34, h = 0.34;
-    const hit = (q) => {
-      const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
-      return Math.min(...xs) < x + w && Math.max(...xs) > x && Math.min(...ys) < y + h && Math.max(...ys) > y;
+    const base = wk.quads[wk.sel];
+    const hit = (q, cand) => {
+      const xs1 = q.map((p) => p[0]), ys1 = q.map((p) => p[1]);
+      const xs2 = cand.map((p) => p[0]), ys2 = cand.map((p) => p[1]);
+      return Math.min(...xs1) < Math.max(...xs2) && Math.max(...xs1) > Math.min(...xs2) &&
+             Math.min(...ys1) < Math.max(...ys2) && Math.max(...ys1) > Math.min(...ys2);
     };
-    let k = 0;
-    while (wk.quads.some(hit) && k++ < 12) { x = Math.min(0.60, x + 0.05); y = Math.min(0.60, y + 0.05); }
-    wk.quads.push([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+    let next;
+    if (base) {
+      // 지금 골라 둔 상자와 같은 모양(크기·각도·왜곡)을 복사해 겹치지 않게 비켜 놓는다
+      const xs = base.map((p) => p[0]), ys = base.map((p) => p[1]);
+      const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+      const bw = maxX - minX, bh = maxY - minY, gap = 0.02;
+      const shift = (dx, dy) => {
+        const cdx = Math.min(1 - maxX, Math.max(-minX, dx));
+        const cdy = Math.min(1 - maxY, Math.max(-minY, dy));
+        return base.map(([x, y]) => [x + cdx, y + cdy]);
+      };
+      const tries = [
+        [bw + gap, 0], [-(bw + gap), 0], [0, bh + gap], [0, -(bh + gap)],
+        [bw + gap, bh + gap], [-(bw + gap), bh + gap], [0.06, 0.06], [-0.06, 0.06], [0.06, -0.06], [-0.06, -0.06],
+      ];
+      next = tries.map(([dx, dy]) => shift(dx, dy)).find((cand) => !wk.quads.some((q) => hit(q, cand))) || shift(0.05, 0.05);
+    } else {
+      let x = 0.30, y = 0.30, w = 0.34, h = 0.34, k = 0;
+      const mk = () => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+      while (wk.quads.some((q) => hit(q, mk())) && k++ < 12) { x = Math.min(0.60, x + 0.05); y = Math.min(0.60, y + 0.05); }
+      next = mk();
+    }
+    wk.quads.push(next);
     wk.sel = wk.quads.length - 1;
     paintWork();
   };
@@ -603,20 +751,83 @@ export function renderCutout() {
     paintWork();
   };
 
+  const syncZoomUI = (z) => {
+    const inpZ = $("#cut-zoom-in");
+    if (inpZ && Number(inpZ.value) !== z) inpZ.value = z;
+    $$("#cut-zoom button[data-z]").forEach((x) => x.classList.toggle("active", Number(x.dataset.z) === z));
+  };
   $("#cut-zoom").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-z]");
     if (!b) return;
-    CS.zoom = Number(b.dataset.z) || 5;
-    $$("#cut-zoom button[data-z]").forEach((x) => x.classList.toggle("active", x === b));
+    CS.zoom = Number(b.dataset.z) || 2;
+    syncZoomUI(CS.zoom);
   });
-  $("#cut-list").addEventListener("click", (e) => {
+  $("#cut-zoom-in").addEventListener("input", (e) => {
+    const v = parseFloat(e.target.value);
+    if (v > 0) { CS.zoom = v; syncZoomUI(CS.zoom); }
+  });
+  const listEl = $("#cut-list");
+  listEl.addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-act]");
     if (!btn) return;
+    const row = btn.closest(".cut-item");
+    if (btn.dataset.act === "add-layer") {
+      const it = itemOf(btn);
+      const layers = layersOf(it);
+      if (layers.length >= 12) { toast("도수는 최대 12개까지 추가할 수 있습니다"); return; }
+      layers.push({ layer: `${layers.length + 1}도`, plate: "", pattern: "" });
+      row.querySelector(".cut-layers-body").innerHTML = renderLayerRows(layers);
+      saveItemRow(row);
+      return;
+    }
+    if (btn.dataset.act === "del-layer") {
+      const it = itemOf(btn);
+      const idx = Number(btn.closest(".cut-layer-row").dataset.lidx);
+      const layers = layersOf(it);
+      if (layers.length <= 1) return;
+      layers.splice(idx, 1);
+      layers.forEach((r, i) => { r.layer = `${i + 1}도`; });
+      row.querySelector(".cut-layers-body").innerHTML = renderLayerRows(layers);
+      saveItemRow(row);
+      return;
+    }
     const it = itemOf(btn);
     if (!it) return;
     if (btn.dataset.act === "del") deleteItem(it);
     else if (btn.dataset.act === "merge") mergeInto(it);
     else if (btn.dataset.act === "new") toNewPattern(it);
+  });
+  // 썸네일 마우스 호버 시 큰 오버레이(약 480px) + 더블클릭 시 큰 이미지 창
+  const pop = $("#cut-hover-pop");
+  const popImg = pop.querySelector("img");
+  const placePop = (e) => {
+    const pad = 16, pw = Math.min(480, window.innerWidth - pad * 2);
+    let left = e.clientX + 20;
+    if (left + pw > window.innerWidth - pad) left = Math.max(pad, e.clientX - pw - 20);
+    let top = Math.max(pad, Math.min(window.innerHeight - 360, e.clientY - 120));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  };
+  listEl.addEventListener("pointerover", (e) => {
+    if (e.pointerType === "touch") return;
+    const img = e.target.closest(".cut-thumb");
+    if (!img) return;
+    popImg.src = img.src;
+    pop.hidden = false;
+    placePop(e);
+  });
+  listEl.addEventListener("pointermove", (e) => {
+    if (!pop.hidden && e.pointerType !== "touch") placePop(e);
+  });
+  listEl.addEventListener("pointerout", (e) => {
+    if (e.target.closest(".cut-thumb")) pop.hidden = true;
+  });
+  listEl.addEventListener("dblclick", (e) => {
+    const img = e.target.closest(".cut-thumb");
+    if (!img) return;
+    pop.hidden = true;
+    const it = itemOf(img);
+    openImageModal(img.src, it ? `${it.src || ""} (${it.w || "?"}×${it.h || "?"}px)` : "");
   });
   loadQueue();
   nextPhoto();
