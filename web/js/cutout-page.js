@@ -353,8 +353,8 @@ async function cutAndSend() {
   if (!wk.quads.length) { toast("잘라낼 상자가 없습니다 — + 상자 추가로 만드세요"); return; }
   CS.busy = true;
   let done = 0;
+  let bmp = null;
   try {
-    let bmp;
     try { bmp = await createImageBitmap(wk.file); } catch (e) { throw new Error("이 사진을 브라우저가 열지 못했습니다"); }
     // 원근 변환은 픽셀을 직접 샘플링하므로 원본 픽셀을 한 번 읽어 둔다
     const sc = document.createElement("canvas");
@@ -391,7 +391,6 @@ async function cutAndSend() {
       done++;
       sizes.push(`${outW}×${outH}`);
     }
-    if (bmp.close) bmp.close();
     URL.revokeObjectURL(wk.url);
     CS.work = null;
     toast(n > 1 ? `상자 ${n}개를 등록 대기에 넣었습니다 (${sizes.join(", ")})` : `등록 대기에 넣었습니다 (${sizes[0]}px)`);
@@ -406,6 +405,8 @@ async function cutAndSend() {
     }
     toast((done ? `${done}개는 넣고 ` : "") + (e.message || "잘라내기 실패"));
   } finally {
+    // 예외가 나더라도 ImageBitmap 메모리를 반드시 해제한다
+    if (bmp && bmp.close) bmp.close();
     CS.busy = false;
     nextPhoto();          // 남은 사진이 있으면 이어서, 없으면 작업칸을 접는다
   }
@@ -457,8 +458,38 @@ function renderLayerRows(layers) {
     </div>`).join("");
 }
 
-/** 등록 대기 항목 1개의 입력값을 서버에 저장 */
-async function saveItemRow(row) {
+// 행별 저장 요청 순차화·디바운스 상태 (id -> { timer, inflight, dirty, latest })
+const _saveState = new Map();
+
+/** 행별 최신 입력값을 서버에 순차 저장 (이전 요청이 최신 값을 덮지 않도록 보장) */
+async function _flushItemRow(id) {
+  const st = _saveState.get(id);
+  if (!st || st.inflight) {
+    if (st) st.dirty = true;
+    return;
+  }
+  st.inflight = true;
+  st.dirty = false;
+  const payload = st.latest;
+  try {
+    await fetch(`/api/intake/${encodeURIComponent(id)}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    });
+  } catch (e) {
+    toast("저장 실패");
+  } finally {
+    st.inflight = false;
+    if (st.dirty) {
+      _flushItemRow(id);
+    } else if (!st.timer) {
+      _saveState.delete(id);
+    }
+  }
+}
+
+/** 등록 대기 항목 1개의 입력값을 서버에 저장 (같은 행은 디바운스·순차화) */
+function saveItemRow(row) {
+  const id = row.dataset.id;
   const body = {};
   row.querySelectorAll("input[data-f]").forEach((x) => { body[x.dataset.f] = x.value; });
   body.layers = [...row.querySelectorAll(".cut-layer-row")].map((lr, i) => ({
@@ -466,13 +497,19 @@ async function saveItemRow(row) {
     plate: (lr.querySelector('input[data-lf="plate"]') || {}).value || "",
     pattern: (lr.querySelector('input[data-lf="pattern"]') || {}).value || "",
   }));
-  const it = CS.queue.find((x) => x.id === row.dataset.id);
+  const it = CS.queue.find((x) => x.id === id);
   if (it) Object.assign(it, body);
-  try {
-    await fetch(`/api/intake/${encodeURIComponent(row.dataset.id)}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    });
-  } catch (e) { toast("저장 실패"); }
+  let st = _saveState.get(id);
+  if (!st) {
+    st = { timer: null, inflight: false, dirty: false, latest: body };
+    _saveState.set(id, st);
+  }
+  st.latest = body;
+  if (st.timer) clearTimeout(st.timer);
+  st.timer = setTimeout(() => {
+    st.timer = null;
+    _flushItemRow(id);
+  }, 150);
 }
 
 /** 썸네일 더블클릭 시 큰 이미지 보기 창 */
@@ -613,20 +650,17 @@ async function mergeInto(it) {
     }
     const vid = nextVariationId(doc);
     const seq = Number(vid.slice(1));
+    // 사진을 먼저 패턴 폴더로 올린다 — 업로드 실패 시 이미지 없는 변형이 남지 않게
+    const blob = await (await fetch(`/api/intake/${encodeURIComponent(it.id)}/img`)).blob();
+    const up = await apiUpload(pick.pid, vid, 1, blob);
     doc.variations = doc.variations || [];
-        const { layerPlates, layerPatterns } = layersToMaps(it.layers);
-    const vNew = { id: vid, colorName: pick.colorName, colorCode: pick.colorCode, coating: [], status: "", date: "", images: [], mixes: [], note: "" };
+    const { layerPlates, layerPatterns } = layersToMaps(it.layers);
+    const vNew = { id: vid, colorName: pick.colorName, colorCode: pick.colorCode, coating: [], status: "", date: "", images: [up.file], mixes: [], note: "" };
     if (Object.keys(layerPlates).length) vNew.layerPlates = layerPlates;
     if (Object.keys(layerPatterns).length) vNew.layerPatterns = layerPatterns;
     doc.variations.push(vNew);
     doc.nextVarSeq = seq + 1;
-    let r = await apiPut(`/api/patterns/${encodeURIComponent(pick.pid)}`, doc, revOf(src));
-    // 사진을 패턴 폴더로 올린다 — 성공해야 등록 대기에서 지운다 (실패하면 다시 시도할 수 있게)
-    const blob = await (await fetch(`/api/intake/${encodeURIComponent(it.id)}/img`)).blob();
-    const up = await apiUpload(pick.pid, vid, 1, blob);
-    const v = doc.variations.find((x) => x.id === vid);
-    v.images = [up.file];
-    await apiPut(`/api/patterns/${encodeURIComponent(pick.pid)}`, doc, r.rev || "");
+    await apiPut(`/api/patterns/${encodeURIComponent(pick.pid)}`, doc, revOf(src));
     await fetch(`/api/intake/${encodeURIComponent(it.id)}`, { method: "DELETE" });
     await loadQueue();
     // 목록 화면도 새 컬러를 알도록 다시 받는다
@@ -659,6 +693,12 @@ async function toNewPattern(it) {
 
 /* ---------------- 화면 ---------------- */
 export function renderCutout() {
+  // 다른 라우트에서 돌아왔을 때 이전 작업 상태가 남아 새 사진을 막지 않도록 초기화
+  if (CS.work && CS.work.url) URL.revokeObjectURL(CS.work.url);
+  CS.work = null;
+  CS.pending = [];
+  CS.busy = false;
+  CS.edge = -1;
   document.body.classList.remove("prop-mode");
   $("#view").innerHTML = `<div class="wrap cut-page">
       <div class="pl-head"><h1>사진 정리</h1>

@@ -84,18 +84,21 @@ def update(data, item_id, patch):
                     if k not in patch:
                         continue
                     if k == "layers":
-                        # 도수별 동판 번호·패턴 정보 배열 검증 (최대 12개, 각 값 100자)
+                        # 도수별 동판 번호·패턴 정보 배열 검증 (비어 있지 않은 리스트, 최대 12개, 각 값 100자)
                         raw_layers = patch[k]
-                        if isinstance(raw_layers, list):
-                            cleaned = []
-                            for idx, row in enumerate(raw_layers[:12]):
-                                if not isinstance(row, dict):
-                                    continue
-                                layer = str(row.get("layer") or f"{idx + 1}도").strip()[:100]
-                                plate = str(row.get("plate") if row.get("plate") is not None else "")[:100]
-                                pattern = str(row.get("pattern") if row.get("pattern") is not None else "")[:100]
-                                cleaned.append({"layer": layer or f"{idx + 1}도", "plate": plate, "pattern": pattern})
-                            it[k] = cleaned
+                        if not isinstance(raw_layers, list) or not raw_layers:
+                            raise ValueError("layers 는 비어 있지 않은 리스트여야 합니다")
+                        cleaned = []
+                        for row in raw_layers[:12]:
+                            if not isinstance(row, dict):
+                                continue
+                            plate = str(row.get("plate") if row.get("plate") is not None else "").strip()[:100]
+                            pattern = str(row.get("pattern") if row.get("pattern") is not None else "").strip()[:100]
+                            # 도수명은 클라이언트 입력을 믿지 않고 배열 순서대로 다시 매긴다
+                            cleaned.append({"layer": f"{len(cleaned) + 1}도", "plate": plate, "pattern": pattern})
+                        if not cleaned:
+                            raise ValueError("layers 에 유효한 항목이 없습니다")
+                        it[k] = cleaned
                     else:
                         it[k] = str(patch[k] if patch[k] is not None else "")[:200]
             save(data, doc)

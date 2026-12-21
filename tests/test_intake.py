@@ -60,9 +60,18 @@ class TestStore(unittest.TestCase):
         self.assertEqual(len(up["layers"]), 2)
         self.assertEqual(up["layers"][0]["plate"], "26_136")
         self.assertEqual(up["layers"][1]["layer"], "2도")
-        # 이상한 모양은 무시하고 배열만 받는다
-        up2 = intake_store.update(self.dir, it["id"], {"layers": "not-a-list"})
-        self.assertEqual(len(up2["layers"]), 2)
+        # 이상한 모양은 조용히 무시하지 않고 거부한다
+        with self.assertRaises(ValueError):
+            intake_store.update(self.dir, it["id"], {"layers": "not-a-list"})
+        with self.assertRaises(ValueError):
+            intake_store.update(self.dir, it["id"], {"layers": []})
+        # 도수명은 보낸 값을 믿지 않고 배열 순서대로 다시 매긴다 · plate 는 strip
+        up3 = intake_store.update(self.dir, it["id"], {"layers": [
+            {"layer": "아무말", "plate": " 26_200 ", "pattern": ""},
+            {"layer": "x", "plate": "26_201", "pattern": "p"},
+        ]})
+        self.assertEqual([r["layer"] for r in up3["layers"]], ["1도", "2도"])
+        self.assertEqual(up3["layers"][0]["plate"], "26_200")
 
     def test_bad_id_rejected(self):
         with self.assertRaises(ValueError):
