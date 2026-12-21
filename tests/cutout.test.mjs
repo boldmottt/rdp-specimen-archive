@@ -1,7 +1,7 @@
 /* 사진 정리 규칙 (cutout-rules.js) 단위 테스트 — 브라우저 없이 돈다 */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId, orderQuad, quadsFromGray, quadOutSize, homography, sampleQuad, pointToSegDist, hitEdge, rotateData90, rotateQuad90 } from "../web/js/cutout-rules.js";
+import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId, orderQuad, quadsFromGray, quadOutSize, homography, sampleQuad, pointToSegDist, hitEdge, rotateData90, rotateQuad90, rotatedSize, rotateQuad } from "../web/js/cutout-rules.js";
 
 /** w×h 회색조: 어두운 배경 + 가운데 밝은 사각형 */
 function scene(w, h, rect, bg = 40, fg = 210) {
@@ -187,4 +187,21 @@ test("rotateQuad90 — 시계방향으로 돌리면 좌표가 (1-y, x) 로 간�
   for (let i = 0; i < 4; i++) {
     assert.ok(Math.abs(back[i][0] - q[i][0]) < 1e-9 && Math.abs(back[i][1] - q[i][1]) < 1e-9);
   }
+});
+
+
+test("rotatedSize — 기울이면 외접 사각형이 커진다 (90도는 가로세로 교환)", () => {
+  assert.deepEqual(rotatedSize(1600, 1200, 0), { w: 1600, h: 1200 });
+  assert.deepEqual(rotatedSize(1600, 1200, 90), { w: 1200, h: 1600 });
+  const r = rotatedSize(1600, 1200, 1);
+  assert.ok(r.w > 1600 && r.h > 1200, JSON.stringify(r));
+});
+
+test("rotateQuad — 1도 미세 회전은 중심을 중심으로 돈다", () => {
+  const q = [[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]];
+  const r = rotateQuad(q, 1000, 1000, 1000, 1000, 1);   // 1도, 정사각형이라 크기 그대로
+  // 중심은 그대로 (0.5, 0.5), 네 점은 조금씩 돌아간다
+  const cx = r.reduce((s, p) => s + p[0], 0) / 4, cy = r.reduce((s, p) => s + p[1], 0) / 4;
+  assert.ok(Math.abs(cx - 0.5) < 0.01 && Math.abs(cy - 0.5) < 0.01);
+  assert.ok(Math.abs(r[0][0] - 0.25) > 0.001);
 });

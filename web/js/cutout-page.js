@@ -14,7 +14,7 @@
  */
 import { $, $$, App, apiGet, apiPut, apiUpload, confirmDialog, esc, normalizeDoc, revOf, toast } from "./core.js";
 import { newDoc } from "./editor.js";
-import { quadsFromGray, quadOutSize, quadPixels, sampleQuad, orderQuad, nextVariationId, hitEdge, rotateData90, rotateQuad90 } from "./cutout-rules.js";
+import { quadsFromGray, quadOutSize, quadPixels, sampleQuad, orderQuad, nextVariationId, hitEdge, rotateData90, rotatedSize, rotateQuad } from "./cutout-rules.js";
 
 const CS = { queue: [], work: null, pending: [], busy: false, edge: -1, zoom: 2 };
 
@@ -24,35 +24,44 @@ const CS = { queue: [], work: null, pending: [], busy: false, edge: -1, zoom: 2 
  * 기울어 찍힌 시편도 방향(모멘트)을 보고 기울어진 사각형으로 잡는다.
  * 계산은 cutout-rules.js 에 있다(브라우저 없이 테스트한다). 여기서는 축소본 캔버스만 만든다.
  */
-/** img(또는 ImageBitmap)를 rot(0~3, 시계방향 90도 횟수)만큼 돌려 w×h 영역에 그린다 */
-function drawRotated(ctx, img, rot, w, h) {
+/** 현재 작업 사진의 총 회전 각도(도) — 90도 회전 + 미세 회전 */
+function totalDeg(wk) {
+  return ((wk && wk.rot) || 0) * 90 + ((wk && wk.fine) || 0);
+}
+
+/** img(또는 ImageBitmap)를 deg(도, 시계방향)만큼 돌려 w×h 영역에 맞춘다 */
+function drawRotated(ctx, img, deg, w, h) {
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const rad = (deg * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+  const rw = iw * c + ih * s, rh = iw * s + ih * c;
+  const scale = Math.min(w / Math.max(1, rw), h / Math.max(1, rh));
+  const dw = iw * scale, dh = ih * scale;
   ctx.save();
-  if (rot === 1) { ctx.translate(w, 0); ctx.rotate(Math.PI / 2); ctx.drawImage(img, 0, 0, h, w); }
-  else if (rot === 2) { ctx.translate(w, h); ctx.rotate(Math.PI); ctx.drawImage(img, 0, 0, w, h); }
-  else if (rot === 3) { ctx.translate(0, h); ctx.rotate(-Math.PI / 2); ctx.drawImage(img, 0, 0, h, w); }
-  else { ctx.drawImage(img, 0, 0, w, h); }
+  ctx.translate(w / 2, h / 2);
+  if (rad) ctx.rotate(rad);
+  ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
   ctx.restore();
 }
 
-function previewGray(img, rot = 0) {
+function previewGray(img, deg = 0) {
   const maxSide = 600;
-  const natW = rot % 2 ? img.naturalHeight : img.naturalWidth;
-  const natH = rot % 2 ? img.naturalWidth : img.naturalHeight;
+  const { w: natW, h: natH } = rotatedSize(img.naturalWidth, img.naturalHeight, deg);
   const s = Math.min(1, maxSide / Math.max(natW, natH));
   const w = Math.max(1, Math.round(natW * s));
   const h = Math.max(1, Math.round(natH * s));
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   const ctx = c.getContext("2d", { willReadFrequently: true });
-  drawRotated(ctx, img, rot, w, h);
+  drawRotated(ctx, img, deg, w, h);
   const d = ctx.getImageData(0, 0, w, h).data;
   const g = new Uint8Array(w * h);
   for (let i = 0, j = 0; j < w * h; i += 4, j++) g[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0;
   return { gray: g, w, h };
 }
 
-export function detectQuads(img, rot = 0) {
-  const { gray, w, h } = previewGray(img, rot);
+export function detectQuads(img, deg = 0) {
+  const { gray, w, h } = previewGray(img, deg);
   return quadsFromGray(gray, w, h);
 }
 /* ---------------- 미리보기 (낮은 해상도) + 모서리 끌기 ---------------- */
@@ -64,7 +73,8 @@ function paintWork() {
   const cv = $("#cut-canvas"), ctx = cv.getContext("2d");
   const W = cv.width, H = cv.height;
   ctx.clearRect(0, 0, W, H);
-  drawRotated(ctx, wk.img, wk.rot || 0, W, H);
+  const deg = totalDeg(wk);
+  drawRotated(ctx, wk.img, deg, W, H);
   // 상자 바깥은 어둡게 — 상자 안만 다시 그려 밝게 남긴다 (한 장에 여러 개일 때도 같다)
   ctx.fillStyle = "rgba(12,14,18,0.56)";
   ctx.fillRect(0, 0, W, H);
@@ -75,7 +85,7 @@ function paintWork() {
     for (let i = 1; i < 4; i++) ctx.lineTo(q[i][0] * W, q[i][1] * H);
     ctx.closePath();
     ctx.clip();
-    drawRotated(ctx, wk.img, wk.rot || 0, W, H);
+    drawRotated(ctx, wk.img, deg, W, H);
     ctx.restore();
   });
   wk.quads.forEach((q, i) => {
@@ -137,18 +147,20 @@ function drawLoupe(nx, ny) {
   // 미리보기 1px 당 원본 픽셀 수 — 원본(wk.img)에서 직접 잘라 회전 반영해 선명하게 확대
   const scale = wk.natW / Math.max(1, cv.width);
   const sw = (SIZE / ZOOM) * scale, sh = (SIZE / ZOOM) * scale;
-  const rot = wk.rot || 0;
-  // 회전된 좌표(nx, ny) → 원본 이미지 좌표(ox, oy)
-  const ox = rot === 1 ? ny : rot === 2 ? 1 - nx : rot === 3 ? 1 - ny : nx;
-  const oy = rot === 1 ? 1 - nx : rot === 2 ? 1 - ny : rot === 3 ? nx : ny;
-  const cx = ox * wk.origW, cy = oy * wk.origH;
+  const rad = (totalDeg(wk) * Math.PI) / 180;
+  // 회전된 좌표(nx, ny) → 원본 이미지 픽셀 좌표(cx, cy)
+  const dx = (nx - 0.5) * wk.natW, dy = (ny - 0.5) * wk.natH;
+  const c = Math.cos(-rad), s = Math.sin(-rad);
+  const cx = wk.origW / 2 + dx * c - dy * s;
+  const cy = wk.origH / 2 + dx * s + dy * c;
   const mid = SIZE / 2;
+  const pad = Math.SQRT2, sw2 = sw * pad, sh2 = sh * pad, dest = SIZE * pad;
   lctx.fillStyle = "#111";
   lctx.fillRect(0, 0, SIZE, SIZE);
   lctx.save();
   lctx.translate(mid, mid);
-  if (rot) lctx.rotate((rot * Math.PI) / 2);
-  lctx.drawImage(wk.img, cx - sw / 2, cy - sh / 2, sw, sh, -mid, -mid, SIZE, SIZE);
+  if (rad) lctx.rotate(rad);
+  lctx.drawImage(wk.img, cx - sw2 / 2, cy - sh2 / 2, sw2, sh2, -dest / 2, -dest / 2, dest, dest);
   lctx.restore();
   // 십자선 + 현재 꼭짓점 위치
   lctx.strokeStyle = "rgba(255,255,255,0.85)";
@@ -284,7 +296,9 @@ function showWork(file) {
       cv.width = W; cv.height = H;
       // 한 사진에 시편이 여러 개면 전부 상자로 잡는다. 못 찾으면 0개로 시작
       const quads = detectQuads(img);
-            CS.work = { file, name: file.name, url, img, rot: 0, origW: img.naturalWidth, origH: img.naturalHeight, natW: img.naturalWidth, natH: img.naturalHeight, quads, sel: quads.length ? 0 : -1 };
+            CS.work = { file, name: file.name, url, img, rot: 0, fine: 0, origW: img.naturalWidth, origH: img.naturalHeight, natW: img.naturalWidth, natH: img.naturalHeight, quads, sel: quads.length ? 0 : -1 };
+      const fineIn = $("#cut-fine-in");
+      if (fineIn) fineIn.value = "0";
       $("#cut-work").hidden = false;
       $("#cut-name").textContent = file.name;
       $("#cut-count2").textContent = CS.pending.length ? `남은 사진 ${CS.pending.length}장` : "";
@@ -296,20 +310,33 @@ function showWork(file) {
   });
 }
 
+/** 현재 사진의 회전 상태(rot, fine)를 적용하고 캔버스 크기와 상자 좌표를 함께 갱신한다 */
+function applyRotation(nextRot, nextFine) {
+  const wk = CS.work;
+  if (!wk || CS.busy) return;
+  const oldDeg = totalDeg(wk), oldW = wk.natW, oldH = wk.natH;
+  wk.rot = ((nextRot % 4) + 4) % 4;
+  wk.fine = Math.round(Math.max(-45, Math.min(45, nextFine)) * 10) / 10;
+  const newDeg = totalDeg(wk);
+  const { w: newW, h: newH } = rotatedSize(wk.origW, wk.origH, newDeg);
+  wk.natW = newW; wk.natH = newH;
+  const s = Math.min(1, MAX_PREVIEW / Math.max(newW, newH));
+  const cv = $("#cut-canvas");
+  cv.width = Math.max(1, Math.round(newW * s));
+  cv.height = Math.max(1, Math.round(newH * s));
+  const delta = newDeg - oldDeg;
+  if (delta) wk.quads = wk.quads.map((q) => rotateQuad(q, oldW, oldH, newW, newH, delta));
+  const fineIn = $("#cut-fine-in");
+  if (fineIn) fineIn.value = String(wk.fine);
+  CS.edge = -1;
+  paintWork();
+}
+
 /** 현재 사진을 90도 회전(dir: -1 왼쪽, +1 오른쪽)하고 상자 좌표도 같이 돌린다 */
 function rotateWork(dir) {
   const wk = CS.work;
   if (!wk || CS.busy) return;
-  wk.rot = ((wk.rot || 0) + (dir >= 0 ? 1 : 3)) % 4;
-  wk.natW = wk.rot % 2 ? wk.origH : wk.origW;
-  wk.natH = wk.rot % 2 ? wk.origW : wk.origH;
-  const s = Math.min(1, MAX_PREVIEW / Math.max(wk.natW, wk.natH));
-  const cv = $("#cut-canvas");
-  cv.width = Math.max(1, Math.round(wk.natW * s));
-  cv.height = Math.max(1, Math.round(wk.natH * s));
-  wk.quads = wk.quads.map((q) => rotateQuad90(q, dir));
-  CS.edge = -1;
-  paintWork();
+  applyRotation((wk.rot || 0) + (dir >= 0 ? 1 : -1), wk.fine || 0);
 }
 
 function nextPhoto() {
@@ -331,11 +358,12 @@ async function cutAndSend() {
     try { bmp = await createImageBitmap(wk.file); } catch (e) { throw new Error("이 사진을 브라우저가 열지 못했습니다"); }
     // 원근 변환은 픽셀을 직접 샘플링하므로 원본 픽셀을 한 번 읽어 둔다
     const sc = document.createElement("canvas");
-    const rot = wk.rot || 0;
-    sc.width = rot % 2 ? bmp.height : bmp.width;
-    sc.height = rot % 2 ? bmp.width : bmp.height;
+    const deg = totalDeg(wk);
+    const { w: rw, h: rh } = rotatedSize(bmp.width, bmp.height, deg);
+    sc.width = rw;
+    sc.height = rh;
     const sctx = sc.getContext("2d", { willReadFrequently: true });
-    drawRotated(sctx, bmp, rot, sc.width, sc.height);
+    drawRotated(sctx, bmp, deg, sc.width, sc.height);
     const srcData = sctx.getImageData(0, 0, sc.width, sc.height).data;
     const n = wk.quads.length;
     const sizes = [];
@@ -653,6 +681,15 @@ export function renderCutout() {
             <button type="button" class="btn-line" id="cut-rot-l">↺ 왼쪽 90°</button>
             <button type="button" class="btn-line" id="cut-rot-r">↻ 오른쪽 90°</button>
           </div>
+          <div class="cut-fine" id="cut-fine">
+            <span>미세</span>
+            <button type="button" class="btn-line" data-df="-1">-1°</button>
+            <button type="button" class="btn-line" data-df="-0.1">-0.1°</button>
+            <input type="number" id="cut-fine-in" min="-45" max="45" step="0.1" value="0" aria-label="미세 회전 각도(도)">
+            <button type="button" class="btn-line" data-df="0" title="미세 회전 초기화">0°</button>
+            <button type="button" class="btn-line" data-df="0.1">+0.1°</button>
+            <button type="button" class="btn-line" data-df="1">+1°</button>
+          </div>
           <div class="cut-boxbtns">
             <button type="button" class="btn-line" id="cut-add">+ 상자 추가</button>
             <button type="button" class="btn-line" id="cut-remove">이 상자 빼기</button>
@@ -689,9 +726,20 @@ export function renderCutout() {
   $("#cut-skip").onclick = () => { if (CS.work) { URL.revokeObjectURL(CS.work.url); CS.work = null; nextPhoto(); } };
   $("#cut-rot-l").onclick = () => rotateWork(-1);
   $("#cut-rot-r").onclick = () => rotateWork(1);
+  $("#cut-fine").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-df]");
+    if (!b || !CS.work) return;
+    const df = parseFloat(b.dataset.df);
+    applyRotation(CS.work.rot || 0, df === 0 ? 0 : (CS.work.fine || 0) + df);
+  });
+  $("#cut-fine-in").addEventListener("change", (e) => {
+    if (!CS.work) return;
+    const v = parseFloat(e.target.value);
+    applyRotation(CS.work.rot || 0, Number.isFinite(v) ? v : 0);
+  });
   $("#cut-reset").onclick = () => {
     if (!CS.work) return;
-    const qs = detectQuads(CS.work.img, CS.work.rot || 0);
+    const qs = detectQuads(CS.work.img, totalDeg(CS.work));
     CS.work.quads = qs;
     CS.work.sel = qs.length ? 0 : -1;
     CS.edge = -1;
@@ -797,14 +845,15 @@ export function renderCutout() {
     else if (btn.dataset.act === "merge") mergeInto(it);
     else if (btn.dataset.act === "new") toNewPattern(it);
   });
-  // 썸네일 마우스 호버 시 큰 오버레이(약 480px) + 더블클릭 시 큰 이미지 창
+  // 썸네일 마우스 호버 시 큰 오버레이(약 720px) + 더블클릭 시 큰 이미지 창
   const pop = $("#cut-hover-pop");
   const popImg = pop.querySelector("img");
   const placePop = (e) => {
-    const pad = 16, pw = Math.min(480, window.innerWidth - pad * 2);
+    const pad = 16, pw = Math.min(720, window.innerWidth - pad * 2);
     let left = e.clientX + 20;
     if (left + pw > window.innerWidth - pad) left = Math.max(pad, e.clientX - pw - 20);
-    let top = Math.max(pad, Math.min(window.innerHeight - 360, e.clientY - 120));
+    const estH = Math.min(540, window.innerHeight * 0.72);
+    let top = Math.max(pad, Math.min(window.innerHeight - estH - pad, e.clientY - 160));
     pop.style.left = `${left}px`;
     pop.style.top = `${top}px`;
   };

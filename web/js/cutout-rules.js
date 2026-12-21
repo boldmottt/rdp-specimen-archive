@@ -327,3 +327,26 @@ export function rotateQuad90(q, dir = 1) {
   const pts = q.map(([x, y]) => (dir >= 0 ? [1 - y, x] : [y, 1 - x]));
   return orderQuad(pts);
 }
+
+/** 크기 (w, h) 의 이미지를 deg(도)만큼 돌렸을 때의 외접 직사각형 크기(px) */
+export function rotatedSize(w, h, deg = 0) {
+  const rad = (deg * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+  return {
+    w: Math.max(1, Math.round(w * c + h * s)),
+    h: Math.max(1, Math.round(w * s + h * c)),
+  };
+}
+
+/** 정규화 quad(0~1) 를 중심 기준으로 deltaDeg(도)만큼 돌리고 새 캔버스 비율(newW×newH)에 맞춘다 */
+export function rotateQuad(q, oldW, oldH, newW, newH, deltaDeg) {
+  const rad = (deltaDeg * Math.PI) / 180;
+  const c = Math.cos(rad), s = Math.sin(rad);
+  const pts = q.map(([nx, ny]) => {
+    const dx = (nx - 0.5) * oldW, dy = (ny - 0.5) * oldH;
+    const x = (dx * c - dy * s) / Math.max(1, newW) + 0.5;
+    const y = (dx * s + dy * c) / Math.max(1, newH) + 0.5;
+    return [Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))];
+  });
+  return orderQuad(pts);
+}
