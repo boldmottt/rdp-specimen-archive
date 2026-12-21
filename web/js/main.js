@@ -9,6 +9,7 @@ import { renderBoard } from "./board.js";
 import { renderPlates } from "./plates-page.js";
 import { renderCompare } from "./compare-page.js";
 import { renderTidy } from "./tidy-page.js";
+import { renderCutout } from "./cutout-page.js";
 import { renderReport } from "./report-page.js";
 import { E, closeEditor, editorDirty, jsonBlocked, newDoc, openEditor, renderDrawer, saveDraft, syncTabs } from "./editor.js";
 import { bindCrop, closeCrop } from "./crop.js";
@@ -48,6 +49,8 @@ export function rerender() {
     renderReport();
   } else if (h === "/tidy") {
     renderTidy();
+  } else if (h === "/cutout") {
+    renderCutout();
   } else if (h === "/plates") {
     renderPlates();
   } else if (h.indexOf("/board/") === 0) {

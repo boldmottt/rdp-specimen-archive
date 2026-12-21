@@ -1,0 +1,403 @@
+/* RDP 시편 아카이브 — 사진 정리 (#/cutout)
+ *
+ * 왜 있나
+ *   시편을 찍은 사진에는 배경이 같이 들어와서, 아카이브에 넣기 전에 시편만 잘라내는 일을
+ *   매번 손으로 반복해야 했다. 여기서는
+ *     1) 사진을 여러 장 떨어뜨리면 시편 사각형을 자동으로 찾아 주고(미리보기는 낮은 해상도),
+ *        네 모서리를 끌어 고칠 수 있다.
+ *     2) "잘라 넣기" 를 누르면 원본 해상도 그대로 잘라 서버의 등록 대기(_intake/)에 넣는다.
+ *     3) 등록 대기 목록에서 패턴 코드·컬러를 적고 [기존 패턴에 컬러로] 또는 [새 패턴으로] 보낸다.
+ *   자르기와 정보 넣기를 나눈 이유: 한 사진에 시편이 여러 개일 수 있어서.
+ *
+ * 되돌리기: main.js 의 #/cutout 라우트 · catalog.js 의 버튼 · 이 파일과 cutout.css 를 지우면 된다.
+ *   서버 쪽은 intake_store.py + server.py 의 /api/intake 네 줄.
+ */
+import { $, $$, App, apiGet, apiPut, apiUpload, confirmDialog, esc, normalizeDoc, revOf, toast } from "./core.js";
+import { newDoc } from "./editor.js";
+import { rectFromGray, nextVariationId } from "./cutout-rules.js";
+
+const CS = { queue: [], work: null, pending: [], busy: false };
+
+/* ---------------- 자동 사각형 검출 (미리보기 축소본에서) ---------------- */
+/**
+ * 시편 사각형을 찾아 정규화 좌표(0~1) 로 돌려준다. 못 찾으면 null.
+ * 계산은 cutout-rules.js 에 있다(브라우저 없이 테스트한다). 여기서는 축소본 캔버스만 만든다.
+ */
+export function detectRect(img) {
+  const maxSide = 600;
+  const s = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * s));
+  const h = Math.max(1, Math.round(img.naturalHeight * s));
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const g = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < w * h; i += 4, j++) g[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0;
+  return rectFromGray(g, w, h);
+}
+
+/* ---------------- 미리보기 (낮은 해상도) + 모서리 끌기 ---------------- */
+const MAX_PREVIEW = 760;
+
+function paintWork() {
+  const wk = CS.work;
+  if (!wk) return;
+  const cv = $("#cut-canvas"), ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height, r = wk.rect;
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(wk.img, 0, 0, W, H);
+  const x = r.x * W, y = r.y * H, w = r.w * W, h = r.h * H;
+  ctx.fillStyle = "rgba(12,14,18,0.56)";
+  if (y > 0) ctx.fillRect(0, 0, W, y);
+  if (H - y - h > 0) ctx.fillRect(0, y + h, W, H - y - h);
+  if (h > 0) { if (x > 0) ctx.fillRect(0, y, x, h); if (W - x - w > 0) ctx.fillRect(x + w, y, W - x - w, h); }
+  ctx.strokeStyle = "#ff7a1a"; ctx.lineWidth = 2;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  ctx.fillStyle = "#fff";
+  [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].forEach(([hx, hy]) => {
+    ctx.fillRect(hx - 6, hy - 6, 12, 12);
+    ctx.strokeRect(hx - 6, hy - 6, 12, 12);
+  });
+  const dim = $("#cut-dim");
+  if (dim) {
+    const sw = Math.round(r.w * wk.natW), sh = Math.round(r.h * wk.natH);
+    dim.textContent = `${wk.natW}×${wk.natH} 사진 → 잘라낼 크기 ${sw}×${sh}px (원본 해상도 그대로)`;
+  }
+}
+
+function bindCanvas() {
+  const cv = $("#cut-canvas");
+  let drag = null;       // {kind:"corner", i} | {kind:"move", ox, oy}
+  const local = (e) => {
+    const b = cv.getBoundingClientRect();
+    return { x: (e.clientX - b.left) * (cv.width / b.width), y: (e.clientY - b.top) * (cv.height / b.height) };
+  };
+  const corners = (r, W, H) => [[r.x * W, r.y * H], [(r.x + r.w) * W, r.y * H], [(r.x + r.w) * W, (r.y + r.h) * H], [r.x * W, (r.y + r.h) * H]];
+
+  cv.addEventListener("pointerdown", (e) => {
+    const wk = CS.work; if (!wk || CS.busy) return;
+    const p = local(e), W = cv.width, H = cv.height;
+    const cs = corners(wk.rect, W, H);
+    let hit = -1;
+    cs.forEach(([cx, cy], i) => { if (Math.hypot(cx - p.x, cy - p.y) <= 14) hit = i; });
+    if (hit >= 0) drag = { kind: "corner", i: hit };
+    else {
+      const r = wk.rect;
+      if (p.x >= r.x * W && p.x <= (r.x + r.w) * W && p.y >= r.y * H && p.y <= (r.y + r.h) * H) drag = { kind: "move", ox: p.x, oy: p.y, r0: { ...r } };
+    }
+    if (drag) { cv.setPointerCapture(e.pointerId); e.preventDefault(); }
+  });
+  cv.addEventListener("pointermove", (e) => {
+    if (!drag || !CS.work) return;
+    const wk = CS.work, cv2 = cv, W = cv2.width, H = cv2.height, p = local(e);
+    const r = wk.rect;
+    const MIN = 24 / Math.min(W, H);
+    if (drag.kind === "corner") {
+      let x1 = r.x, y1 = r.y, x2 = r.x + r.w, y2 = r.y + r.h;
+      const nx = Math.min(1, Math.max(0, p.x / W)), ny = Math.min(1, Math.max(0, p.y / H));
+      if (drag.i === 0) { x1 = Math.min(nx, x2 - MIN); y1 = Math.min(ny, y2 - MIN); }
+      if (drag.i === 1) { x2 = Math.max(nx, x1 + MIN); y1 = Math.min(ny, y2 - MIN); }
+      if (drag.i === 2) { x2 = Math.max(nx, x1 + MIN); y2 = Math.max(ny, y1 + MIN); }
+      if (drag.i === 3) { x1 = Math.min(nx, x2 - MIN); y2 = Math.max(ny, y1 + MIN); }
+      wk.rect = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+    } else {
+      const dx = (p.x - drag.ox) / W, dy = (p.y - drag.oy) / H;
+      const r0 = drag.r0;
+      wk.rect = { x: Math.min(1 - r0.w, Math.max(0, r0.x + dx)), y: Math.min(1 - r0.h, Math.max(0, r0.y + dy)), w: r0.w, h: r0.h };
+    }
+    paintWork();
+  });
+  const end = () => { drag = null; };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+}
+
+/* ---------------- 사진 한 장 → 미리보기 ---------------- */
+function showWork(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, MAX_PREVIEW / Math.max(img.naturalWidth, img.naturalHeight));
+      const W = Math.max(1, Math.round(img.naturalWidth * s)), H = Math.max(1, Math.round(img.naturalHeight * s));
+      const cv = $("#cut-canvas");
+      cv.width = W; cv.height = H;
+      let rect = detectRect(img);
+      if (!rect) rect = { x: 0, y: 0, w: 1, h: 1 };   // 못 찾으면 사진 전체로 시작 — 네 모서리를 끌어 줄인다
+      CS.work = { file, name: file.name, url, img, natW: img.naturalWidth, natH: img.naturalHeight, rect, auto: rect };
+      $("#cut-work").hidden = false;
+      $("#cut-name").textContent = file.name;
+      $("#cut-count2").textContent = CS.pending.length ? `남은 사진 ${CS.pending.length}장` : "";
+      paintWork();
+      resolve();
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); toast(`사진을 열지 못했습니다: ${file.name}`); resolve(); };
+    img.src = url;
+  });
+}
+
+function nextPhoto() {
+  if (CS.work || CS.busy) return;
+  if (!CS.pending.length) { $("#cut-work").hidden = true; return; }
+  const f = CS.pending.shift();
+  showWork(f);
+}
+
+/* ---------------- 원본 해상도로 잘라 등록 대기로 ---------------- */
+async function cutAndSend() {
+  const wk = CS.work;
+  if (!wk || CS.busy) return;
+  CS.busy = true;
+  try {
+    let bmp;
+    try { bmp = await createImageBitmap(wk.file); } catch (e) { throw new Error("이 사진을 브라우저가 열지 못했습니다"); }
+    const sw = Math.max(1, Math.round(wk.rect.w * bmp.width));
+    const sh = Math.max(1, Math.round(wk.rect.h * bmp.height));
+    const sx = Math.min(bmp.width - sw, Math.max(0, Math.round(wk.rect.x * bmp.width)));
+    const sy = Math.min(bmp.height - sh, Math.max(0, Math.round(wk.rect.y * bmp.height)));
+    const c = document.createElement("canvas");
+    c.width = sw; c.height = sh;
+    c.getContext("2d").drawImage(bmp, sx, sy, sw, sh, 0, 0, sw, sh);
+    if (bmp.close) bmp.close();
+    const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.95));
+    if (!blob) throw new Error("잘라낸 이미지를 만들지 못했습니다");
+    const r = await fetch(`/api/intake?src=${encodeURIComponent(wk.name)}&w=${sw}&h=${sh}`, {
+      method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.error || "등록 대기에 넣지 못했습니다");
+    URL.revokeObjectURL(wk.url);
+    CS.work = null;
+    toast(`등록 대기에 넣었습니다 (${sw}×${sh}px)`);
+    await loadQueue();
+  } catch (e) {
+    toast(e.message || "잘라내기 실패");
+  } finally {
+    CS.busy = false;
+    nextPhoto();          // 남은 사진이 있으면 이어서, 없으면 작업칸을 접는다
+  }
+}
+
+/* ---------------- 등록 대기 목록 ---------------- */
+async function loadQueue() {
+  try {
+    const j = await apiGet("/api/intake");
+    CS.queue = j.items || [];
+  } catch (e) {
+    CS.queue = [];
+  }
+  paintQueue();
+}
+
+function paintQueue() {
+  const box = $("#cut-list");
+  if (!box) return;
+  $("#cut-count").textContent = CS.queue.length ? `${CS.queue.length}개` : "";
+  if (!CS.queue.length) {
+    box.innerHTML = `<p class="cut-empty">등록 대기가 비어 있습니다. 사진을 넣고 잘라 넣으면 여기에 쌓입니다.</p>`;
+    return;
+  }
+  box.innerHTML = CS.queue.map((it) => `
+    <div class="cut-item" data-id="${esc(it.id)}">
+      <img class="cut-thumb" src="/api/intake/${encodeURIComponent(it.id)}/img" alt="" loading="lazy">
+      <div class="cut-meta">
+        <label>패턴 코드<input data-f="code" list="cut-codes" value="${esc(it.code || "")}" placeholder="예: M-01120-M1"></label>
+        <label>컬러 코드<input data-f="colorCode" value="${esc(it.colorCode || "")}" placeholder="예: BK"></label>
+        <label>컬러명<input data-f="colorName" value="${esc(it.colorName || "")}" placeholder="예: 블랙"></label>
+        <div class="cut-src">${esc(it.src || "")} · ${it.w || "?"}×${it.h || "?"}px</div>
+      </div>
+      <div class="cut-acts">
+        <button type="button" class="btn" data-act="merge">기존 패턴에 컬러로</button>
+        <button type="button" class="btn-line" data-act="new">새 패턴으로</button>
+        <button type="button" class="btn-line" data-act="del">지우기</button>
+      </div>
+    </div>`).join("");
+  // 패턴 코드 자동완성 — 이미 있는 시편 코드
+  let dl = $("#cut-codes");
+  if (!dl) { dl = document.createElement("datalist"); dl.id = "cut-codes"; document.body.appendChild(dl); }
+  dl.innerHTML = App.patterns.map((p) => `<option value="${esc((p.pattern || {}).code || "")}">${esc(p.project)} · ${esc((p.pattern || {}).nameKo || (p.pattern || {}).name || "")}</option>`).join("");
+  box.querySelectorAll("input[data-f]").forEach((inp) => {
+    inp.addEventListener("change", async () => {
+      const item = inp.closest(".cut-item");
+      const body = {};
+      item.querySelectorAll("input[data-f]").forEach((x) => { body[x.dataset.f] = x.value; });
+      try {
+        await fetch(`/api/intake/${encodeURIComponent(item.dataset.id)}`, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        });
+      } catch (e) { toast("저장 실패"); }
+    });
+  });
+}
+
+function itemOf(el) {
+  const row = el.closest(".cut-item");
+  const it = CS.queue.find((x) => x.id === row.dataset.id);
+  if (it) {
+    // 칸에 방금 친 값이 CS.queue 에는 아직 없다(저장은 change 때) — 화면 값을 먼저 읽는다
+    row.querySelectorAll("input[data-f]").forEach((x) => { it[x.dataset.f] = x.value; });
+  }
+  return it;
+}
+
+async function deleteItem(it) {
+  const ok = await confirmDialog({ title: "등록 대기에서 지우기", body: `${it.src || "사진"} 을(를) 지울까요?`, ok: "지우기", danger: true });
+  if (!ok) return;
+  await fetch(`/api/intake/${encodeURIComponent(it.id)}`, { method: "DELETE" });
+  await loadQueue();
+}
+
+/* ---------------- 기존 패턴에 컬러로 합치기 ---------------- */
+function mergeDialog(it) {
+  return new Promise((resolve) => {
+    const opts = App.patterns.slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    let dlg = document.getElementById("cut-merge-dlg");
+    if (!dlg) { dlg = document.createElement("dialog"); dlg.id = "cut-merge-dlg"; dlg.className = "confirm-dialog cut-merge-dlg"; document.body.appendChild(dlg); }
+    dlg.innerHTML = `<form method="dialog">
+      <h3>기존 패턴에 컬러로 넣기</h3>
+      <p class="cut-merge-sub">${esc(it.src || "")} · ${it.w || "?"}×${it.h || "?"}px</p>
+      <label class="cut-merge-row">대상 패턴
+        <input id="cut-merge-filter" placeholder="패턴 코드·이름으로 좁히기" autocomplete="off">
+      </label>
+      <select id="cut-merge-pid" size="6" class="cut-merge-list"></select>
+      <div class="cut-merge-grid">
+        <label>컬러 코드<input id="cut-merge-cc" value="${esc(it.colorCode || "")}" placeholder="예: BK"></label>
+        <label>컬러명<input id="cut-merge-cn" value="${esc(it.colorName || "")}" placeholder="예: 블랙"></label>
+      </div>
+      <div class="cf-btns"><button type="button" data-ans="0" class="btn-line">취소</button><button type="button" data-ans="1" class="btn">넣기</button></div>
+    </form>`;
+    const sel = dlg.querySelector("#cut-merge-pid");
+    const flt = dlg.querySelector("#cut-merge-filter");
+    const fill = () => {
+      const q = flt.value.trim().toLowerCase();
+      const list = opts.filter((p) => !q || String(p.id).toLowerCase().includes(q) || String((p.pattern || {}).code || "").toLowerCase().includes(q) || String((p.pattern || {}).nameKo || "").toLowerCase().includes(q));
+      sel.innerHTML = list.map((p) => `<option value="${esc(p.id)}">${esc(p.project)} · ${esc((p.pattern || {}).code || "")} ${esc((p.pattern || {}).nameKo || (p.pattern || {}).name || "")} (${(p.variations || []).length}색)</option>`).join("") || `<option disabled>없음</option>`;
+      // 패턴 코드를 적어 두었으면 그 코드가 들어간 패턴을 먼저 고른다
+      if (it.code) {
+        const hit = list.find((p) => String((p.pattern || {}).code || "").toLowerCase() === it.code.toLowerCase()) || list.find((p) => String((p.pattern || {}).code || "").toLowerCase().includes(it.code.toLowerCase()));
+        if (hit) sel.value = hit.id;
+      }
+    };
+    fill();
+    flt.addEventListener("input", fill);
+    dlg.querySelectorAll("[data-ans]").forEach((b) => b.addEventListener("click", () => {
+      const v = b.dataset.ans === "1" ? { pid: sel.value, colorCode: dlg.querySelector("#cut-merge-cc").value.trim(), colorName: dlg.querySelector("#cut-merge-cn").value.trim() } : null;
+      dlg.close(); resolve(v);
+    }));
+    dlg.showModal();
+  });
+}
+
+async function mergeInto(it) {
+  const pick = await mergeDialog(it);
+  if (!pick || !pick.pid) return;
+  try {
+    const data = await apiGet("/api/patterns");
+    const src = (data.patterns || []).find((p) => p.id === pick.pid);
+    if (!src) throw new Error("대상 패턴을 찾지 못했습니다 (그 사이 지워졌을 수 있습니다)");
+    normalizeDoc(src);
+    const doc = JSON.parse(JSON.stringify(src));
+    const cc = String(pick.colorCode || "").trim();
+    if (cc && (doc.variations || []).some((v) => String(v.colorCode || "").trim().toLowerCase() === cc.toLowerCase())) {
+      const ok = await confirmDialog({ title: "같은 컬러 코드가 이미 있습니다", body: `${doc.pattern.code} 에 '${cc}' 컬러가 이미 있습니다.\n그래도 새 컬러로 추가할까요?`, ok: "추가" });
+      if (!ok) return;
+    }
+    const vid = nextVariationId(doc);
+    const seq = Number(vid.slice(1));
+    doc.variations = doc.variations || [];
+    doc.variations.push({ id: vid, colorName: pick.colorName, colorCode: pick.colorCode, coating: [], status: "", date: "", images: [], mixes: [], note: "" });
+    doc.nextVarSeq = seq + 1;
+    let r = await apiPut(`/api/patterns/${encodeURIComponent(pick.pid)}`, doc, revOf(src));
+    // 사진을 패턴 폴더로 올린다 — 성공해야 등록 대기에서 지운다 (실패하면 다시 시도할 수 있게)
+    const blob = await (await fetch(`/api/intake/${encodeURIComponent(it.id)}/img`)).blob();
+    const up = await apiUpload(pick.pid, vid, 1, blob);
+    const v = doc.variations.find((x) => x.id === vid);
+    v.images = [up.file];
+    await apiPut(`/api/patterns/${encodeURIComponent(pick.pid)}`, doc, r.rev || "");
+    await fetch(`/api/intake/${encodeURIComponent(it.id)}`, { method: "DELETE" });
+    await loadQueue();
+    // 목록 화면도 새 컬러를 알도록 다시 받는다
+    try {
+      const fresh = await apiGet("/api/patterns");
+      App.patterns = (fresh.patterns || []).map((p) => normalizeDoc(p));
+    } catch (e) {}
+    toast(`${doc.pattern.code} 에 ${pick.colorCode || pick.colorName || "새 컬러"} 를 넣었습니다`);
+  } catch (e) {
+    toast("합치지 못했습니다: " + (e.message || e));
+  }
+}
+
+/* ---------------- 새 패턴으로 ---------------- */
+async function toNewPattern(it) {
+  const d = newDoc();
+  d.pattern.code = it.code || "";
+  const v0 = d.variations[0];
+  v0.colorCode = it.colorCode || "";
+  v0.colorName = it.colorName || "";
+  const blob = await (await fetch(`/api/intake/${encodeURIComponent(it.id)}/img`)).blob();
+  const f = new File([blob], `${it.id}.jpg`, { type: "image/jpeg" });
+  App.newDraft = d;
+  App.newPhotos = [{ file: f, rect: null, url: URL.createObjectURL(blob) }];
+  location.hash = "#/new";
+}
+
+/* ---------------- 화면 ---------------- */
+export function renderCutout() {
+  document.body.classList.remove("prop-mode");
+  $("#view").innerHTML = `<div class="wrap cut-page">
+      <div class="pl-head"><h1>사진 정리</h1>
+        <span class="pl-sub">사진을 떨어뜨리면 시편만 잘라 등록 대기에 넣습니다 — 미리보기는 낮은 해상도, 잘라낸 파일은 원본 해상도 그대로</span></div>
+      <div id="cut-drop" class="cut-drop">
+        <input type="file" id="cut-file" accept="image/*" multiple hidden>
+        <button type="button" class="btn" id="cut-pick">사진 고르기</button>
+        <span>또는 여기로 끌어다 놓기 · 여러 장 한 번에</span>
+      </div>
+      <div id="cut-work" class="cut-work" hidden>
+        <div class="cut-stage"><canvas id="cut-canvas"></canvas></div>
+        <div class="cut-side">
+          <div id="cut-name" class="cut-name"></div>
+          <div id="cut-count2" class="cut-dim"></div>
+          <div id="cut-dim" class="cut-dim"></div>
+          <button type="button" class="btn" id="cut-confirm">잘라 등록 대기에 넣기</button>
+          <button type="button" class="btn-line" id="cut-skip">건너뛰기</button>
+          <button type="button" class="btn-line" id="cut-reset">자동으로 다시 잡기</button>
+          <p class="cut-tip">네 모서리를 끌어 고치거나, 상자 안을 끌어 통째로 옮길 수 있습니다.</p>
+        </div>
+      </div>
+      <h2 class="cut-h2">등록 대기 <span id="cut-count"></span></h2>
+      <div id="cut-list" class="cut-list"></div>
+      <datalist id="cut-codes"></datalist>
+    </div>`;
+
+  bindCanvas();
+  const inp = $("#cut-file");
+  $("#cut-pick").onclick = () => inp.click();
+  inp.onchange = () => { addFiles(inp.files); inp.value = ""; };
+  const drop = $("#cut-drop");
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); });
+  $("#cut-confirm").onclick = cutAndSend;
+  $("#cut-skip").onclick = () => { if (CS.work) { URL.revokeObjectURL(CS.work.url); CS.work = null; nextPhoto(); } };
+  $("#cut-reset").onclick = () => { if (!CS.work) return; const r = detectRect(CS.work.img); CS.work.rect = r || { x: 0, y: 0, w: 1, h: 1 }; paintWork(); };
+  $("#cut-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-act]");
+    if (!btn) return;
+    const it = itemOf(btn);
+    if (!it) return;
+    if (btn.dataset.act === "del") deleteItem(it);
+    else if (btn.dataset.act === "merge") mergeInto(it);
+    else if (btn.dataset.act === "new") toNewPattern(it);
+  });
+  loadQueue();
+  nextPhoto();
+}
+
+function addFiles(list) {
+  const files = [...list].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
+  if (!files.length) { toast("사진 파일이 없습니다"); return; }
+  CS.pending.push(...files);
+  nextPhoto();
+}

@@ -431,6 +431,7 @@ export function renderCatalog() {
         <div class="ph-text"><h1>${App.project === "all" ? "전체 시편" : esc(App.project || "미지정") + " 시편"}</h1>
           <p>패턴 하나에 컬러 여러 개. 컬러 칩을 눌러 제안서에 담아요.</p></div>
         <button class="btn-line" type="button" id="ph-csv">CSV 내보내기</button>
+        <button class="btn-line" type="button" id="ph-cutout">사진 정리</button>
         <button class="btn-line" type="button" id="ph-tidy">정리 도구</button>
       </div>
       <div class="ph-stats">${statsHTML}</div>
@@ -532,6 +533,8 @@ export function renderCatalog() {
   if (phCsv) phCsv.onclick = () => downloadCsv(list, (pid) => HITS.get(pid));
   const phTidy = $("#ph-tidy");
   if (phTidy) phTidy.onclick = () => (location.hash = "#/tidy");
+  const phCut = $("#ph-cutout");
+  if (phCut) phCut.onclick = () => (location.hash = "#/cutout");
   const emClear = $("#empty-clear");
   if (emClear) emClear.onclick = () => { App.q = ""; App.project = "all"; syncSearch(); };
   const emNew = $("#empty-new");

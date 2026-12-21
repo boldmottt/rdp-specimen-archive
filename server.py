@@ -41,6 +41,7 @@ from pccs import api as pccs_api   # 작업일지(PCCS3) — PyYAML이 없어도
 from colorlab import api as lab_api   # 컬러연구소 — 측색 라이브러리 · 색 예측
 import bake as bake_mod   # 보기 전용 파일 굽기 (서버 없이 보는 HTML · PDF)
 import bake_report as bake_report_mod   # 개발 실적 보고서를 보기 전용 파일로
+import intake_store   # 사진 정리 — 등록 대기 큐 (_intake/queue.json)
 from colorlab import colormath as cm   # 대표색(사진) → LAB · ΔE2000
 
 try:
@@ -3338,6 +3339,20 @@ class Handler(BaseHTTPRequestHandler):
                                   "protected": sorted(protected_names())})
             if p == "/api/activity":
                 return self.json({"ok": True, "items": read_activity()})
+            if p == "/api/intake":
+                return self.json({"ok": True, "items": intake_store.list_items(DATA)})
+            if p.startswith("/api/intake/") and p.endswith("/img"):
+                iid = p[len("/api/intake/"):-len("/img")].strip("/")
+                try:
+                    fp = intake_store.image_path(DATA, iid)
+                except ValueError as e:
+                    return self.error(400, str(e))
+                if not fp:
+                    return self.error(404, "등록 대기에 없는 사진입니다")
+                low = fp.lower()
+                ctype = "image/png" if low.endswith(".png") else ("image/webp" if low.endswith(".webp") else "image/jpeg")
+                with open(fp, "rb") as f:
+                    return self._send(200, f.read(), ctype)
             if p == "/api/patterns":
                 pats, errs = load_all()
                 return self.json({"ok": True, "patterns": pats, "errors": errs, "dataRoot": DATA})
@@ -3438,6 +3453,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p.startswith("/api/lab/"):
                 return self._lab("PUT", p, {}, self._lab_body())
+            if p.startswith("/api/intake/"):
+                iid = p[len("/api/intake/"):].strip("/")
+                try:
+                    body = json.loads(self.read_body() or b"{}")
+                    item = intake_store.update(DATA, iid, body)
+                except (ValueError, KeyError) as e:
+                    return self.error(400, str(e))
+                return self.json({"ok": True, "item": item})
             if p == "/api/me":
                 try:
                     body = json.loads(self.read_body() or b"{}")
@@ -3583,6 +3606,26 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p.startswith("/api/lab/"):
                 return self._lab("POST", p, {}, self._lab_body())
+            if p == "/api/intake":
+                qs = parse_qs(u.query)
+                raw = self.read_body()
+                if not raw:
+                    return self.error(400, "이미지가 비어 있습니다")
+                ext = ".jpg"
+                if raw[:8] == b"\x89PNG\r\n\x1a\n":
+                    ext = ".png"
+                elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+                    ext = ".webp"
+                try:
+                    w = int((qs.get("w") or ["0"])[0] or 0)
+                    h = int((qs.get("h") or ["0"])[0] or 0)
+                except ValueError:
+                    w = h = 0
+                try:
+                    item = intake_store.add(DATA, raw, ext, w, h, (qs.get("src") or [""])[0])
+                except ValueError as e:
+                    return self.error(400, str(e))
+                return self.json({"ok": True, "item": item})
             if p == "/api/open-folder":
                 # 이 맥 앞에서 누른 것만 (터널·LAN으로 누르면 집 맥에 Finder 창이 뜬다)
                 if not self._is_local_direct():
@@ -3842,6 +3885,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(403, "cross-site request blocked")
         p = unquote(urlparse(self.path).path)
         try:
+            if p.startswith("/api/intake/"):
+                iid = p[len("/api/intake/"):].strip("/")
+                try:
+                    intake_store.remove(DATA, iid)
+                except (ValueError, KeyError) as e:
+                    return self.error(400, str(e))
+                return self.json({"ok": True})
             if p.startswith("/api/patterns/"):
                 pid = p[len("/api/patterns/"):].strip("/")
                 try:
