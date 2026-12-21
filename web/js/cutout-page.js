@@ -14,9 +14,9 @@
  */
 import { $, $$, App, apiGet, apiPut, apiUpload, confirmDialog, esc, normalizeDoc, revOf, toast } from "./core.js";
 import { newDoc } from "./editor.js";
-import { quadsFromGray, quadOutSize, quadPixels, sampleQuad, orderQuad, nextVariationId } from "./cutout-rules.js";
+import { quadsFromGray, quadOutSize, quadPixels, sampleQuad, orderQuad, nextVariationId, hitEdge, refineQuadFromGray } from "./cutout-rules.js";
 
-const CS = { queue: [], work: null, pending: [], busy: false };
+const CS = { queue: [], work: null, pending: [], busy: false, edge: -1, pick: null };
 
 /* ---------------- 자동 사각형 검출 (미리보기 축소본에서) ---------------- */
 /**
@@ -24,7 +24,7 @@ const CS = { queue: [], work: null, pending: [], busy: false };
  * 기울어 찍힌 시편도 방향(모멘트)을 보고 기울어진 사각형으로 잡는다.
  * 계산은 cutout-rules.js 에 있다(브라우저 없이 테스트한다). 여기서는 축소본 캔버스만 만든다.
  */
-export function detectQuads(img) {
+function previewGray(img) {
   const maxSide = 600;
   const s = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
   const w = Math.max(1, Math.round(img.naturalWidth * s));
@@ -36,7 +36,12 @@ export function detectQuads(img) {
   const d = ctx.getImageData(0, 0, w, h).data;
   const g = new Uint8Array(w * h);
   for (let i = 0, j = 0; j < w * h; i += 4, j++) g[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0;
-  return quadsFromGray(g, w, h);
+  return { gray: g, w, h };
+}
+
+export function detectQuads(img) {
+  const { gray, w, h } = previewGray(img);
+  return quadsFromGray(gray, w, h);
 }
 
 /* ---------------- 미리보기 (낮은 해상도) + 모서리 끌기 ---------------- */
@@ -81,6 +86,16 @@ function paintWork() {
     ctx.textBaseline = "middle";
     ctx.fillText(String(i + 1), bx + 7, by + 11);
     if (on) {
+      // 현재 잡았거나 가리키는 변(선분) 강조 표시
+      if (CS.edge >= 0 && CS.edge < 4) {
+        const a = pts[CS.edge], b = pts[(CS.edge + 1) % 4];
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+        ctx.strokeStyle = "#ffe066";
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+      }
       ctx.fillStyle = "#fff"; ctx.strokeStyle = "#ff7a1a"; ctx.lineWidth = 2;
       pts.forEach(([hx, hy]) => {
         ctx.fillRect(hx - 6, hy - 6, 12, 12);
@@ -88,6 +103,25 @@ function paintWork() {
       });
     }
   });
+  // 대략 찍기 모드: 사용자가 찍은 점과 연결선 표시
+  if (CS.pick && CS.pick.length) {
+    const pp = CS.pick.map(([x, y]) => [x * W, y * H]);
+    ctx.beginPath();
+    ctx.moveTo(pp[0][0], pp[0][1]);
+    for (let i = 1; i < pp.length; i++) ctx.lineTo(pp[i][0], pp[i][1]);
+    ctx.strokeStyle = "#00d4ff";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    pp.forEach(([px, py]) => {
+      ctx.beginPath();
+      ctx.arc(px, py, 6, 0, Math.PI * 2);
+      ctx.fillStyle = "#00d4ff";
+      ctx.fill();
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    });
+  }
   const dim = $("#cut-dim");
   if (dim) {
     const q = wk.quads[wk.sel];
@@ -98,9 +132,54 @@ function paintWork() {
   if (btn) btn.textContent = wk.quads.length > 1 ? `상자 ${wk.quads.length}개 잘라 등록 대기에 넣기` : "잘라 등록 대기에 넣기";
 }
 
+/** 꼭짓점 드래그 중 원본 이미지에서 5배 확대한 루페를 반대편에 표시 */
+function drawLoupe(nx, ny) {
+  const wk = CS.work, cv = $("#cut-canvas"), lp = $("#cut-loupe");
+  if (!wk || !cv || !lp) return;
+  const SIZE = lp.width, ZOOM = 5;
+  const lctx = lp.getContext("2d");
+  // 미리보기 1px 당 원본 픽셀 수 — 원본(wk.img)에서 직접 잘라 선명하게 확대
+  const scale = wk.natW / Math.max(1, cv.width);
+  const sw = (SIZE / ZOOM) * scale, sh = (SIZE / ZOOM) * scale;
+  const cx = nx * wk.natW, cy = ny * wk.natH;
+  lctx.fillStyle = "#111";
+  lctx.fillRect(0, 0, SIZE, SIZE);
+  lctx.drawImage(wk.img, cx - sw / 2, cy - sh / 2, sw, sh, 0, 0, SIZE, SIZE);
+  // 십자선 + 현재 꼭짓점 위치
+  const mid = SIZE / 2;
+  lctx.strokeStyle = "rgba(255,255,255,0.85)";
+  lctx.lineWidth = 1;
+  lctx.beginPath();
+  lctx.moveTo(mid, 0); lctx.lineTo(mid, SIZE);
+  lctx.moveTo(0, mid); lctx.lineTo(SIZE, mid);
+  lctx.stroke();
+  lctx.beginPath();
+  lctx.arc(mid, mid, 5, 0, Math.PI * 2);
+  lctx.strokeStyle = "#ff7a1a";
+  lctx.lineWidth = 2;
+  lctx.stroke();
+  // 작업 중인 쪽의 반대편에 띄운다
+  lp.classList.toggle("right", nx < 0.5);
+  lp.classList.toggle("left", nx >= 0.5);
+  lp.hidden = false;
+}
+
+function hideLoupe() {
+  const lp = $("#cut-loupe");
+  if (lp) lp.hidden = true;
+}
+
+function setPickMode(on) {
+  CS.pick = on ? [] : null;
+  const btn = $("#cut-rough");
+  if (btn) btn.classList.toggle("active", Boolean(on));
+  if (on) toast("시편 네 모서리를 대략 찍어 주세요 (0/4)");
+  paintWork();
+}
+
 function bindCanvas() {
   const cv = $("#cut-canvas");
-  let drag = null;       // {kind:"corner", i} | {kind:"move", ox, oy, q0}
+  let drag = null;       // {kind:"corner", i} | {kind:"edge", e, ox, oy, q0} | {kind:"move", ox, oy, q0}
   const local = (e) => {
     const b = cv.getBoundingClientRect();
     return { x: (e.clientX - b.left) * (cv.width / b.width), y: (e.clientY - b.top) * (cv.height / b.height) };
@@ -118,18 +197,47 @@ function bindCanvas() {
     const wk = CS.work;
     if (!wk || CS.busy) return;
     const p = local(e), W = cv.width, H = cv.height;
+    // 0) 대략 찍기 모드 — 네 점을 찍으면 주변 경계로 자동 맞춤
+    if (CS.pick) {
+      e.preventDefault();
+      CS.pick.push([Math.min(1, Math.max(0, p.x / W)), Math.min(1, Math.max(0, p.y / H))]);
+      if (CS.pick.length < 4) {
+        toast(`모서리 찍기 (${CS.pick.length}/4)`);
+        paintWork();
+        return;
+      }
+      if (!wk.gray) wk.gray = previewGray(wk.img);
+      const snapped = refineQuadFromGray(wk.gray.gray, wk.gray.w, wk.gray.h, CS.pick);
+      wk.quads.push(snapped);
+      wk.sel = wk.quads.length - 1;
+      setPickMode(false);
+      toast("경계에 맞춰 상자를 추가했습니다");
+      return;
+    }
     // 1) 지금 고른 상자의 꼭짓점을 잡았나 — 자유롭게 옮긴다(기울이기 · 투시)
     const cur = wk.quads[wk.sel];
     if (cur) {
       let hit = -1;
       cur.forEach(([x, y], i) => { if (Math.hypot(x * W - p.x, y * H - p.y) <= 14) hit = i; });
-      if (hit >= 0) drag = { kind: "corner", i: hit };
+      if (hit >= 0) {
+        drag = { kind: "corner", i: hit };
+        drawLoupe(cur[hit][0], cur[hit][1]);
+      } else {
+        // 2) 꼭짓점이 아니면 변(선분) 8px 이내인지 확인 — 변 평행이동
+        const edge = hitEdge(cur, p.x, p.y, W, H, 8);
+        if (edge >= 0) {
+          CS.edge = edge;
+          drag = { kind: "edge", e: edge, ox: p.x, oy: p.y, q0: cur.map(([x, y]) => [x, y]) };
+          paintWork();
+        }
+      }
     }
-    // 2) 아니면 안을 누른 상자를 고른다 (위에 있는 것부터) — 고른 채로 끌면 통째로 옮긴다
+    // 3) 아니면 안을 누른 상자를 고른다 (위에 있는 것부터) — 고른 채로 끌면 통째로 옮긴다
     if (!drag) {
       for (let i = wk.quads.length - 1; i >= 0; i--) {
         if (inside(wk.quads[i], p.x, p.y, W, H)) {
           wk.sel = i;
+          CS.edge = -1;
           drag = { kind: "move", ox: p.x, oy: p.y, q0: wk.quads[i].map(([x, y]) => [x, y]) };
           paintWork();
           break;
@@ -139,11 +247,33 @@ function bindCanvas() {
     if (drag) { cv.setPointerCapture(e.pointerId); e.preventDefault(); }
   });
   cv.addEventListener("pointermove", (e) => {
-    if (!drag || !CS.work) return;
-    const wk = CS.work, W = cv.width, H = cv.height, p = local(e);
+    const wk = CS.work;
+    if (!wk) return;
+    const W = cv.width, H = cv.height, p = local(e);
+    if (!drag) {
+      // 호버 시 가까운 변 표시
+      if (CS.pick || !wk.quads[wk.sel]) return;
+      const cur = wk.quads[wk.sel];
+      const onCorner = cur.some(([x, y]) => Math.hypot(x * W - p.x, y * H - p.y) <= 14);
+      const nextEdge = onCorner ? -1 : hitEdge(cur, p.x, p.y, W, H, 8);
+      if (nextEdge !== CS.edge) { CS.edge = nextEdge; paintWork(); }
+      return;
+    }
     if (!wk.quads[wk.sel]) return;
     if (drag.kind === "corner") {
-      wk.quads[wk.sel][drag.i] = [Math.min(1, Math.max(0, p.x / W)), Math.min(1, Math.max(0, p.y / H))];
+      const nx = Math.min(1, Math.max(0, p.x / W)), ny = Math.min(1, Math.max(0, p.y / H));
+      wk.quads[wk.sel][drag.i] = [nx, ny];
+      drawLoupe(nx, ny);
+    } else if (drag.kind === "edge") {
+      const i0 = drag.e, i1 = (drag.e + 1) % 4;
+      const dx = (p.x - drag.ox) / W, dy = (p.y - drag.oy) / H;
+      const xs = [drag.q0[i0][0], drag.q0[i1][0]], ys = [drag.q0[i0][1], drag.q0[i1][1]];
+      const ddx = Math.min(1 - Math.max(...xs), Math.max(-Math.min(...xs), dx));
+      const ddy = Math.min(1 - Math.max(...ys), Math.max(-Math.min(...ys), dy));
+      const next = drag.q0.map(([x, y]) => [x, y]);
+      next[i0] = [drag.q0[i0][0] + ddx, drag.q0[i0][1] + ddy];
+      next[i1] = [drag.q0[i1][0] + ddx, drag.q0[i1][1] + ddy];
+      wk.quads[wk.sel] = next;
     } else {
       const dx = (p.x - drag.ox) / W, dy = (p.y - drag.oy) / H;
       const xs = drag.q0.map((a) => a[0]), ys = drag.q0.map((a) => a[1]);
@@ -153,9 +283,15 @@ function bindCanvas() {
     }
     paintWork();
   });
-  const end = () => { drag = null; };
+  const end = () => {
+    drag = null;
+    CS.edge = -1;
+    hideLoupe();
+    paintWork();
+  };
   cv.addEventListener("pointerup", end);
   cv.addEventListener("pointercancel", end);
+  cv.addEventListener("pointerleave", () => { if (!drag && CS.edge !== -1) { CS.edge = -1; paintWork(); } });
 }
 
 /* ---------------- 사진 한 장 → 미리보기 ---------------- */
@@ -421,7 +557,10 @@ export function renderCutout() {
         <span>또는 여기로 끌어다 놓기 · 여러 장 한 번에</span>
       </div>
       <div id="cut-work" class="cut-work" hidden>
-        <div class="cut-stage"><canvas id="cut-canvas"></canvas></div>
+        <div class="cut-stage">
+          <canvas id="cut-canvas"></canvas>
+          <canvas id="cut-loupe" class="cut-loupe" width="180" height="180" hidden></canvas>
+        </div>
         <div class="cut-side">
           <div id="cut-name" class="cut-name"></div>
           <div id="cut-count2" class="cut-dim"></div>
@@ -430,6 +569,7 @@ export function renderCutout() {
             <button type="button" class="btn-line" id="cut-add">+ 상자 추가</button>
             <button type="button" class="btn-line" id="cut-remove">이 상자 빼기</button>
             <button type="button" class="btn-line" id="cut-square">수평수직으로 펴기</button>
+            <button type="button" class="btn-line" id="cut-rough">대략 찍기 → 자동으로 잡기</button>
           </div>
           <button type="button" class="btn" id="cut-confirm">잘라 등록 대기에 넣기</button>
           <button type="button" class="btn-line" id="cut-skip">건너뛰기</button>
@@ -492,6 +632,11 @@ export function renderCutout() {
     const x = Math.min(...xs), y = Math.min(...ys), x2 = Math.max(...xs), y2 = Math.max(...ys);
     wk.quads[wk.sel] = [[x, y], [x2, y], [x2, y2], [x, y2]];
     paintWork();
+  };
+
+  $("#cut-rough").onclick = () => {
+    if (!CS.work) return;
+    setPickMode(!CS.pick);
   };
   $("#cut-list").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-act]");

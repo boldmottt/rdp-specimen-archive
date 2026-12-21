@@ -1,7 +1,7 @@
 /* 사진 정리 규칙 (cutout-rules.js) 단위 테스트 — 브라우저 없이 돈다 */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId, orderQuad, quadsFromGray, quadOutSize, homography, sampleQuad } from "../web/js/cutout-rules.js";
+import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId, orderQuad, quadsFromGray, quadOutSize, homography, sampleQuad, pointToSegDist, hitEdge, refineQuadFromGray } from "../web/js/cutout-rules.js";
 
 /** w×h 회색조: 어두운 배경 + 가운데 밝은 사각형 */
 function scene(w, h, rect, bg = 40, fg = 210) {
@@ -156,4 +156,42 @@ test("sampleQuad — 사다리꼴(투시)도 직사각형으로 펴진다", () =
   assert.ok(at(8, 0) > 150, "왼쪽 위는 빨강");
   assert.ok(at(11, 0) < 100, "오른쪽 위는 파랑");
   assert.ok(at(2, 19) > 200, "왼쪽 아래는 빨강");
+});
+
+
+/* ---------------- 변 집기 · 대략 찍기 자동 맞춤 ---------------- */
+
+test("pointToSegDist — 선분까지의 최단 거리", () => {
+  assert.equal(Math.round(pointToSegDist(0, 5, 0, 0, 10, 0)), 5);
+  assert.equal(Math.round(pointToSegDist(15, 0, 0, 0, 10, 0)), 5);   // 끝을 넘으면 끝점까지
+});
+
+test("hitEdge — 꼭짓점이 아닌 변 근처를 누르면 그 변(0~3)을 돌려준다", () => {
+  const q = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]];   // 100×100 px 로 보면 10~90
+  const W = 100, H = 100;
+  assert.equal(hitEdge(q, 50, 12, W, H, 8), 0);     // 위 변
+  assert.equal(hitEdge(q, 88, 50, W, H, 8), 1);     // 오른 변
+  assert.equal(hitEdge(q, 50, 50, W, H, 8), -1);    // 한가운데는 어느 변도 아님
+});
+
+test("refineQuadFromGray — 러프한 네 점을 실제 경계에 맞춘다", () => {
+  const w = 200, h = 150;
+  const g = new Uint8Array(w * h).fill(30);
+  for (let y = 30; y < 120; y++) for (let x = 40; x < 160; x++) g[y * w + x] = 220;
+  // 실제보다 조금 큰(바깥) 러프 quad
+  const rough = [[0.15, 0.15], [0.85, 0.15], [0.85, 0.85], [0.15, 0.85]];
+  const q = refineQuadFromGray(g, w, h, rough);
+  const px = q.map(([x, y]) => [Math.round(x * w), Math.round(y * h)]);
+  for (const [x, y] of px) {
+    assert.ok(Math.abs(x - 40) <= 6 || Math.abs(x - 160) <= 6, `x=${x}`);
+    assert.ok(Math.abs(y - 30) <= 6 || Math.abs(y - 120) <= 6, `y=${y}`);
+  }
+});
+
+test("refineQuadFromGray — 경계가 없으면 러프한 그대로", () => {
+  const w = 100, h = 100;
+  const g = new Uint8Array(w * h).fill(128);
+  const rough = [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]];
+  const q = refineQuadFromGray(g, w, h, rough);
+  assert.deepEqual(q.map(([x, y]) => [Math.round(x * 100), Math.round(y * 100)]), [[20, 20], [80, 20], [80, 80], [20, 80]]);
 });
