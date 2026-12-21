@@ -405,3 +405,16 @@ export function refineQuadFromGray(gray, w, h, roughQuad, opt = {}) {
   }
   return orderQuad(corners);
 }
+
+/** RGBA 픽셀 배열을 시계방향으로 90도 돌린다 (가로·세로가 바뀐다). */
+export function rotateData90(data, w, h) {
+  const out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const si = (y * w + x) * 4;
+      const di = (x * h + (h - 1 - y)) * 4;    // (x, y) → (h-1-y, x)
+      out[di] = data[si]; out[di + 1] = data[si + 1]; out[di + 2] = data[si + 2]; out[di + 3] = data[si + 3];
+    }
+  }
+  return { data: out, w: h, h: w };
+}

@@ -14,7 +14,7 @@
  */
 import { $, $$, App, apiGet, apiPut, apiUpload, confirmDialog, esc, normalizeDoc, revOf, toast } from "./core.js";
 import { newDoc } from "./editor.js";
-import { quadsFromGray, quadOutSize, quadPixels, sampleQuad, orderQuad, nextVariationId, hitEdge, refineQuadFromGray } from "./cutout-rules.js";
+import { quadsFromGray, quadOutSize, quadPixels, sampleQuad, orderQuad, nextVariationId, hitEdge, refineQuadFromGray, rotateData90 } from "./cutout-rules.js";
 
 const CS = { queue: [], work: null, pending: [], busy: false, edge: -1, pick: null };
 
@@ -346,8 +346,13 @@ async function cutAndSend() {
     for (let i = 0; i < n; i++) {
       const q = wk.quads[i];
       const sz = quadOutSize(q, bmp.width, bmp.height);
-      const outW = sz.w, outH = sz.h;
-      const outData = sampleQuad(srcData, bmp.width, bmp.height, quadPixels(q, bmp.width, bmp.height), outW, outH);
+      let outW = sz.w, outH = sz.h;
+      let outData = sampleQuad(srcData, bmp.width, bmp.height, quadPixels(q, bmp.width, bmp.height), outW, outH);
+      // 시편은 가로가 길다 — 세로로 나오면 시계방향 90도 돌려 가로로 맞춘다
+      if (outH > outW) {
+        const r = rotateData90(outData, outW, outH);
+        outData = r.data; outW = r.w; outH = r.h;
+      }
       const oc = document.createElement("canvas");
       oc.width = outW; oc.height = outH;
       oc.getContext("2d").putImageData(new ImageData(outData, outW, outH), 0, 0);

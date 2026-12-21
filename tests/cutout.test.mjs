@@ -1,7 +1,7 @@
 /* 사진 정리 규칙 (cutout-rules.js) 단위 테스트 — 브라우저 없이 돈다 */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId, orderQuad, quadsFromGray, quadOutSize, homography, sampleQuad, pointToSegDist, hitEdge, refineQuadFromGray } from "../web/js/cutout-rules.js";
+import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId, orderQuad, quadsFromGray, quadOutSize, homography, sampleQuad, pointToSegDist, hitEdge, refineQuadFromGray, rotateData90 } from "../web/js/cutout-rules.js";
 
 /** w×h 회색조: 어두운 배경 + 가운데 밝은 사각형 */
 function scene(w, h, rect, bg = 40, fg = 210) {
@@ -194,4 +194,22 @@ test("refineQuadFromGray — 경계가 없으면 러프한 그대로", () => {
   const rough = [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]];
   const q = refineQuadFromGray(g, w, h, rough);
   assert.deepEqual(q.map(([x, y]) => [Math.round(x * 100), Math.round(y * 100)]), [[20, 20], [80, 20], [80, 80], [20, 80]]);
+});
+
+
+test("rotateData90 — 시계방향 90도, 가로세로가 바뀐다", () => {
+  // 3×2 (w=3, h=2): 왼쪽 위(0,0)=1, 오른쪽 위(2,0)=3 …
+  const w = 3, h = 2;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) { data[i * 4] = i + 1; data[i * 4 + 3] = 255; }
+  const r = rotateData90(data, w, h);
+  assert.equal(r.w, 2);
+  assert.equal(r.h, 3);
+  const red = (x, y) => r.data[(y * r.w + x) * 4];
+  // 원래 (0,0) → (h-1-0, 0) = (1,0)
+  assert.equal(red(1, 0), 1);
+  // 원래 (2,0) → (1,2)
+  assert.equal(red(1, 2), 3);
+  // 원래 (0,1) → (0,0)
+  assert.equal(red(0, 0), 4);
 });
