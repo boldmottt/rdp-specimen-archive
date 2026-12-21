@@ -1,7 +1,7 @@
 /* 사진 정리 규칙 (cutout-rules.js) 단위 테스트 — 브라우저 없이 돈다 */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { otsu, biggestBlob, rectFromGray, nextVariationId } from "../web/js/cutout-rules.js";
+import { otsu, biggestBlob, rectFromGray, rectsFromGray, nextVariationId } from "../web/js/cutout-rules.js";
 
 /** w×h 회색조: 어두운 배경 + 가운데 밝은 사각형 */
 function scene(w, h, rect, bg = 40, fg = 210) {
@@ -58,4 +58,26 @@ test("nextVariationId — 기존 최댓값 다음 번호", () => {
   assert.equal(nextVariationId({ variations: [], nextVarSeq: 4 }), "v04");
   assert.equal(nextVariationId({ variations: [{ id: "v09" }], nextVarSeq: 2 }), "v10");
   assert.equal(nextVariationId(null), "v01");
+});
+
+
+test("rectsFromGray — 한 사진에 시편이 둘이면 상자도 둘", () => {
+  const w = 300, h = 200;
+  const g = new Uint8Array(w * h).fill(40);
+  for (let y = 20; y < 90; y++) for (let x = 20; x < 140; x++) g[y * w + x] = 210;
+  for (let y = 110; y < 180; y++) for (let x = 160; x < 280; x++) g[y * w + x] = 210;
+  const rs = rectsFromGray(g, w, h);
+  assert.equal(rs.length, 2);
+  const xs = rs.map((r) => Math.round(r.x * w)).sort((a, b) => a - b);
+  // 가장자리를 살짝 넉넉하게 잡으므로(pad 0.006) 2px 안쪽까지 허용
+  assert.ok(Math.abs(xs[0] - 20) <= 3, `첫 상자 x=${xs[0]}`);
+  assert.ok(Math.abs(xs[1] - 160) <= 3, `둘째 상자 x=${xs[1]}`);
+  assert.ok(Math.abs(rs[0].w * w - 120) <= 5, `상자 너비=${Math.round(rs[0].w * w)}`);
+});
+
+test("rectsFromGray — 비슷하게 겹치는 후보는 한 번만", () => {
+  const w = 200, h = 120;
+  const g = scene(w, h, { x: 30, y: 20, w: 120, h: 60 });
+  const rs = rectsFromGray(g, w, h);
+  assert.equal(rs.length, 1);
 });

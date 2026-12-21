@@ -10,6 +10,8 @@
 .cut-side{flex:1 1 240px;min-width:220px;display:flex;flex-direction:column;gap:8px}
 .cut-name{font-weight:700;font-size:14px;word-break:break-all}
 .cut-dim{font-size:12px;color:#77797f}
+.cut-boxbtns{display:flex;gap:6px;flex-wrap:wrap}
+.cut-boxbtns button{flex:1 1 auto}
 .cut-tip{font-size:12px;color:#8d9198;margin:4px 0 0;line-height:1.5}
 .cut-h2{font-size:17px;margin:8px 0 10px}
 .cut-h2 span{font-weight:400;color:#8d9198;font-size:13px;margin-left:6px}
