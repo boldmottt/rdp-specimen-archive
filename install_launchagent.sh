@@ -16,7 +16,11 @@ mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 sed -e "s|__APP__|$DIR|g" -e "s|__LOG__|$HOME/Library/Logs/rdp-archive.log|g" \
     -e "s|__PY__|$PY|g" -e "s|__PYDIR__|$(dirname "$PY")|g" \
   "$DIR/launchd/com.nifco.rdparchive.plist" > "$PLIST"
+# Aside 등 앱을 거쳐 만든 파일에는 com.apple.quarantine 이 붙는다 — 그대로는 launchctl bootstrap 이
+# "Bootstrap failed: 5: Input/output error" 로 거절한다. 붙어 있으면 뗀다.
+xattr -d com.apple.quarantine "$PLIST" 2>/dev/null || true
 launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+launchctl enable "gui/$(id -u)/com.nifco.rdparchive" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "등록 완료 (python: $PY). 로그: $HOME/Library/Logs/rdp-archive.log"
 echo "해제하려면: launchctl bootout gui/$(id -u) $PLIST && rm $PLIST"
